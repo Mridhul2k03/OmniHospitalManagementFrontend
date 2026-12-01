@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTenant } from '@/context/useTenant'
 import { useAuth } from '@/auth/useAuth'
@@ -36,17 +36,76 @@ const ALL_TEST_ROLES: { role: UserRole; label: string }[] = [
   { role: 'guest', label: 'Guest Portal' },
 ]
 
+const QUICK_JUMP_ROUTES = [
+  { label: 'Front Desk Hub', path: '/app/frontdesk', keywords: 'frontdesk checkin checkout' },
+  { label: 'Room Availability Board', path: '/app/rooms', keywords: 'rooms matrix floor status' },
+  { label: 'Reservations', path: '/app/reservations', keywords: 'booking reservations' },
+  { label: 'Digital Check-in', path: '/app/checkin', keywords: 'digital checkin wizard' },
+  { label: 'Unified Folios', path: '/app/folios', keywords: 'folios billing charges invoices' },
+  { label: 'Billing & Cashiering', path: '/app/finance', keywords: 'finance payments night audit' },
+  { label: 'Restaurant POS', path: '/app/pos', keywords: 'pos dining tables menu' },
+  { label: 'Kitchen Display (KOT)', path: '/app/kds', keywords: 'kds kot kitchen orders' },
+  { label: 'Housekeeping Board', path: '/app/housekeeping', keywords: 'housekeeping cleaning lost found' },
+  { label: 'Maintenance Work Orders', path: '/app/maintenance', keywords: 'maintenance tickets engineering' },
+  { label: 'Inventory & Procurement', path: '/app/inventory', keywords: 'inventory stock purchase orders' },
+  { label: 'Transport & Fleet', path: '/app/transport', keywords: 'transport fleet drivers' },
+  { label: 'Settings', path: '/app/settings', keywords: 'settings policies subscription' },
+]
+
 export const Topbar: React.FC<{ onToggleSidebar?: () => void }> = ({ onToggleSidebar }) => {
   const navigate = useNavigate()
   const { activeProperty, propertiesList, setActivePropertyById } = useTenant()
   const { user, activeTenant, accessibleTenants, switchTenant, switchRole, logout } = useAuth()
   const { currentPlan } = useSubscription()
   const isSuperAdmin = user?.role?.toLowerCase() === 'super_admin' || user?.permissions?.includes('*')
-  
+
+  const headerRef = useRef<HTMLElement | null>(null)
   const [showPropertyMenu, setShowPropertyMenu] = useState(false)
   const [showRoleMenu, setShowRoleMenu] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [showSearchResults, setShowSearchResults] = useState(false)
   const [isWsConnected] = useState(true)
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setShowPropertyMenu(false)
+        setShowRoleMenu(false)
+        setShowNotifications(false)
+        setShowSearchResults(false)
+      }
+    }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowPropertyMenu(false)
+        setShowRoleMenu(false)
+        setShowNotifications(false)
+        setShowSearchResults(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleEsc)
+    }
+  }, [])
+
+  const closeAllMenus = () => {
+    setShowPropertyMenu(false)
+    setShowRoleMenu(false)
+    setShowNotifications(false)
+    setShowSearchResults(false)
+  }
+
+  const matchingRoutes = searchQuery.trim()
+    ? QUICK_JUMP_ROUTES.filter(
+        (r) =>
+          r.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          r.keywords.includes(searchQuery.toLowerCase())
+      )
+    : []
 
   // Live in-app notifications
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([
@@ -88,7 +147,7 @@ export const Topbar: React.FC<{ onToggleSidebar?: () => void }> = ({ onToggleSid
   const currentDisplayCode = activeTenant?.slug || activeProperty.code
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 w-full shrink-0 items-center justify-between border-b border-border bg-card/80 px-6 backdrop-blur-md">
+    <header ref={headerRef} className="sticky top-0 z-20 flex h-16 w-full shrink-0 items-center justify-between gap-4 border-b border-border bg-card/85 px-6 backdrop-blur-md">
       {/* Left Section: Sidebar Toggle & Tenant / Property Switcher */}
       <div className="flex items-center gap-4">
         {onToggleSidebar && (
@@ -182,9 +241,41 @@ export const Topbar: React.FC<{ onToggleSidebar?: () => void }> = ({ onToggleSid
           <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <input
             type="text"
-            placeholder="Quick search (Room #, Guest, Folio, Order)..."
+            value={searchQuery}
+            onFocus={() => setShowSearchResults(true)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value)
+              setShowSearchResults(true)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && matchingRoutes.length > 0) {
+                navigate(matchingRoutes[0].path)
+                setSearchQuery('')
+                setShowSearchResults(false)
+              }
+            }}
+            placeholder="Quick jump (Rooms, Folio, KOT, POS)..."
             className="w-full rounded-lg border border-border bg-background/80 py-1.5 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
           />
+          {showSearchResults && matchingRoutes.length > 0 && (
+            <div className="absolute left-0 right-0 mt-1.5 rounded-xl border border-border bg-card p-1.5 shadow-xl z-50 max-h-64 overflow-y-auto">
+              {matchingRoutes.map((route) => (
+                <button
+                  key={route.path}
+                  type="button"
+                  onClick={() => {
+                    navigate(route.path)
+                    setSearchQuery('')
+                    setShowSearchResults(false)
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <span className="font-medium">{route.label}</span>
+                  <span className="text-[10px] text-muted-foreground font-mono">{route.path}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -247,7 +338,10 @@ export const Topbar: React.FC<{ onToggleSidebar?: () => void }> = ({ onToggleSid
         {isSuperAdmin ? (
           <button
             type="button"
-            onClick={() => navigate('/app/superadmin')}
+            onClick={() => {
+              closeAllMenus()
+              navigate('/ila-admin')
+            }}
             className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-gradient-to-r from-amber-500/15 to-amber-600/15 px-3 py-1.5 text-xs font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 transition-all shadow-xs cursor-pointer"
             title="SaaS Platform Owner Console"
           >

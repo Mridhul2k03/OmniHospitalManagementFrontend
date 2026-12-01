@@ -1,5 +1,5 @@
-import React from 'react'
-import { NavLink } from 'react-router-dom'
+import React, { useEffect, useState } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '@/auth/useAuth'
 import { useSubscription } from '@/context/SubscriptionContext'
 import { SubscriptionUpgradeModal } from '@/components/subscription/SubscriptionUpgradeModal'
@@ -30,6 +30,9 @@ import {
   Settings,
   Activity,
   Lock,
+  ChevronDown,
+  Search,
+  X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -139,19 +142,44 @@ const NAVIGATION_SCHEMA: NavSection[] = [
 export const Sidebar: React.FC<{ isCollapsed?: boolean }> = ({ isCollapsed = false }) => {
   const { user } = useAuth()
   const { isFeatureAllowed, openUpgradeModal } = useSubscription()
+  const location = useLocation()
+  const [navSearch, setNavSearch] = useState('')
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    'Front Office & Rooms': true,
+    'Operations & Facilities': true,
+    'Cashiering & Finance': true,
+  })
 
   const userRole: UserRole = ((user?.role || 'super_admin').toLowerCase() as UserRole)
   const isSuperAdmin = userRole === 'super_admin'
 
-  // Filter sections and items strictly based on the user's role (super admin sees all sections)
+  // Ensure section containing the active route is expanded
+  useEffect(() => {
+    const activeSection = NAVIGATION_SCHEMA.find((s) =>
+      s.items.some((item) => location.pathname.startsWith(item.path))
+    )
+    if (activeSection) {
+      setOpenSections((prev) => ({ ...prev, [activeSection.title]: true }))
+    }
+  }, [location.pathname])
+
+  const toggleSection = (title: string) => {
+    setOpenSections((prev) => ({ ...prev, [title]: !prev[title] }))
+  }
+
+  const query = navSearch.trim().toLowerCase()
+
+  // Filter sections and items strictly based on the user's role + optional quick filter
   const visibleSections = NAVIGATION_SCHEMA.map((section) => {
-    // Check if section applies to user's role
     if (!isSuperAdmin && !section.roles.includes(userRole)) {
       return null
     }
 
-    // Filter items inside section that user has permission to see
-    const visibleItems = section.items.filter((item) => isSuperAdmin || item.roles.includes(userRole))
+    const visibleItems = section.items.filter((item) => {
+      const roleMatch = isSuperAdmin || item.roles.includes(userRole)
+      const searchMatch = !query || item.label.toLowerCase().includes(query) || section.title.toLowerCase().includes(query)
+      return roleMatch && searchMatch
+    })
     if (visibleItems.length === 0) {
       return null
     }
@@ -166,18 +194,18 @@ export const Sidebar: React.FC<{ isCollapsed?: boolean }> = ({ isCollapsed = fal
     <>
       <aside
         className={cn(
-          'sticky top-0 flex h-screen flex-col border-r border-border bg-card text-card-foreground transition-all duration-200 z-30',
+          'sticky top-0 flex h-screen flex-col border-r border-border bg-card text-card-foreground transition-all duration-200 z-30 shrink-0',
           isCollapsed ? 'w-20' : 'w-64'
         )}
       >
         {/* Brand Header */}
-        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-6">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-600 to-amber-800 text-white shadow-md">
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-600 to-amber-800 text-white shadow-md">
             <Building2 className="h-5 w-5" />
           </div>
           {!isCollapsed && (
-            <div className="flex flex-col">
-              <span className="text-sm font-bold tracking-tight text-foreground">OmniHospitality</span>
+            <div className="flex flex-col min-w-0">
+              <span className="text-sm font-bold tracking-tight text-foreground truncate">OmniHospitality</span>
               <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-500">
                 Enterprise OS
               </span>
@@ -185,21 +213,58 @@ export const Sidebar: React.FC<{ isCollapsed?: boolean }> = ({ isCollapsed = fal
           )}
         </div>
 
+        {/* Quick Module Filter */}
+        {!isCollapsed && (
+          <div className="px-3 pt-3 pb-1">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+              <input
+                type="text"
+                value={navSearch}
+                onChange={(e) => setNavSearch(e.target.value)}
+                placeholder="Filter modules..."
+                className="w-full rounded-lg border border-border/80 bg-muted/40 py-1.5 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/40 focus:bg-background focus:outline-none"
+              />
+              {navSearch && (
+                <button
+                  type="button"
+                  onClick={() => setNavSearch('')}
+                  className="absolute right-2 top-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Navigation Links */}
-        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
           {visibleSections.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground">
-              No navigation areas allocated to this role profile.
+              {query ? 'No matching modules.' : 'No navigation areas allocated to this role profile.'}
             </div>
           ) : (
-            visibleSections.map((section, idx) => (
+            visibleSections.map((section, idx) => {
+              const isSectionOpen = isCollapsed || Boolean(query) || Boolean(openSections[section.title])
+              return (
               <div key={idx} className="space-y-1">
                 {!isCollapsed && (
-                  <div className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground/80">
-                    {section.title}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleSection(section.title)}
+                    className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground/80 hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    <span className="truncate">{section.title}</span>
+                    <ChevronDown
+                      className={cn(
+                        'h-3.5 w-3.5 shrink-0 transition-transform duration-200',
+                        isSectionOpen ? 'rotate-0' : '-rotate-90'
+                      )}
+                    />
+                  </button>
                 )}
-                {section.items.map((item) => {
+                {isSectionOpen && section.items.map((item) => {
                   const isPlanUnlocked = isSuperAdmin || isFeatureAllowed(item.minPlan)
                   const Icon = item.icon
 
@@ -213,12 +278,12 @@ export const Sidebar: React.FC<{ isCollapsed?: boolean }> = ({ isCollapsed = fal
                         className="group flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors text-muted-foreground/60 hover:bg-muted/40 hover:text-foreground cursor-pointer"
                         title={`Requires ${item.minPlan?.toUpperCase()} plan`}
                       >
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
                           <Icon className="h-4 w-4 shrink-0 text-muted-foreground/50" />
                           {!isCollapsed && <span className="truncate">{item.label}</span>}
                         </div>
                         {!isCollapsed && (
-                          <span className="flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400">
+                          <span className="flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400 shrink-0">
                             <Lock className="h-2.5 w-2.5" />
                             {item.minPlan === 'enterprise' ? 'ENT' : 'PRO'}
                           </span>
@@ -231,6 +296,7 @@ export const Sidebar: React.FC<{ isCollapsed?: boolean }> = ({ isCollapsed = fal
                     <NavLink
                       key={item.path}
                       to={item.path}
+                      title={isCollapsed ? item.label : undefined}
                       className={({ isActive }) =>
                         cn(
                           'group flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors',
@@ -240,12 +306,12 @@ export const Sidebar: React.FC<{ isCollapsed?: boolean }> = ({ isCollapsed = fal
                         )
                       }
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <Icon className="h-4 w-4 shrink-0" />
-                        {!isCollapsed && <span>{item.label}</span>}
+                        {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </div>
                       {!isCollapsed && item.badge && (
-                        <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                        <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 shrink-0">
                           {item.badge}
                         </span>
                       )}
@@ -253,7 +319,8 @@ export const Sidebar: React.FC<{ isCollapsed?: boolean }> = ({ isCollapsed = fal
                   )
                 })}
               </div>
-            ))
+              )
+            })
           )}
         </div>
 

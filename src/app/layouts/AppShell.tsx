@@ -21,18 +21,18 @@ export const AppShell: React.FC = () => {
     <div className="flex min-h-screen w-full bg-background text-foreground flex-col">
       {/* ILA SaaS SuperAdmin Active Workspace Inspection Banner */}
       {isSuperAdmin && (
-        <div className="bg-gradient-to-r from-purple-950 via-slate-900 to-slate-950 border-b border-purple-500/30 px-4 py-2 flex items-center justify-between text-xs z-50 shrink-0">
-          <div className="flex items-center gap-2 text-purple-300 font-semibold">
-            <Sparkles className="h-3.5 w-3.5 text-purple-400" />
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between text-xs z-50 shrink-0">
+          <div className="flex items-center gap-2 text-amber-900 font-medium">
+            <Sparkles className="h-3.5 w-3.5 text-amber-600" />
             <span>
-              ILA Platform SuperAdmin • Inspecting Tenant Segment: <strong className="text-white uppercase font-mono">{activeTenantSlug}</strong>
+              ILA Platform SuperAdmin • Inspecting Tenant: <strong className="text-amber-950 uppercase font-mono">{activeTenantSlug}</strong>
             </span>
           </div>
           <Link
             to="/ila-admin"
-            className="inline-flex items-center gap-1.5 px-3 py-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold rounded-lg text-xs shadow-xs transition-all"
+            className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg text-xs shadow-xs transition-all"
           >
-            <span>Return to ILA Platform Console</span>
+            <span>Return to ILA Console</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
