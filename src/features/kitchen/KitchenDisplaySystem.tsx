@@ -28,16 +28,15 @@ export const KitchenDisplaySystem: React.FC = () => {
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false)
 
   // New manual ticket form state
-  const [newTable, setNewTable] = useState('Table T-01')
+  const [newTable, setNewTable] = useState('')
   const [newStation, setNewStation] = useState<'Grill' | 'Sauté' | 'Salad' | 'Bar'>('Grill')
-  const [newPriority, setNewPriority] = useState<'normal' | 'rush' | 'vip'>('rush')
-  const [newDishName, setNewDishName] = useState('Charred Prime Wagyu Ribeye 12oz')
+  const [newPriority, setNewPriority] = useState<'normal' | 'rush' | 'vip'>('normal')
+  const [newDishName, setNewDishName] = useState('')
   const [newQuantity, setNewQuantity] = useState(1)
-  const [newNotes, setNewNotes] = useState('Urgent VIP - Medium Rare')
+  const [newNotes, setNewNotes] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const canManageKitchen = hasRole([
-    'super_admin',
     'org_admin',
     'property_manager',
     'chef_kitchen',
@@ -57,11 +56,11 @@ export const KitchenDisplaySystem: React.FC = () => {
     return {
       id: raw.id || `kot-${Math.random().toString(36).substring(2, 7)}`,
       ticketNumber: raw.ticketNumber || raw.ticket_number || `KOT-${Math.floor(1000 + Math.random() * 9000)}`,
-      outletName: raw.outletName || 'The Palm Court Fine Dining',
+      outletName: raw.outletName || 'Main Dining',
       orderType: (raw.orderType || 'dine_in') as KitchenOrderTicket['orderType'],
-      tableNumber: raw.tableNumber ? (raw.tableNumber.startsWith('Table') ? raw.tableNumber : `Table ${raw.tableNumber}`) : (raw.roomNumber ? `Room ${raw.roomNumber}` : 'Table T-01'),
+      tableNumber: raw.tableNumber ? (raw.tableNumber.startsWith('Table') ? raw.tableNumber : `Table ${raw.tableNumber}`) : (raw.roomNumber ? `Room ${raw.roomNumber}` : ''),
       roomNumber: raw.roomNumber,
-      serverName: raw.serverName || 'Captain Rios',
+      serverName: raw.serverName || 'Server',
       status: (raw.status || 'new').toLowerCase() as KOTStatus,
       priority: (raw.priority || 'normal') as KitchenOrderTicket['priority'],
       createdAt: createdDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -93,40 +92,52 @@ export const KitchenDisplaySystem: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    loadOrders()
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) void loadOrders()
+    })
+    return () => {
+      active = false
+    }
   }, [loadOrders])
 
   // Handle incoming real-time WebSocket events from Django Channels gateway
   useEffect(() => {
     if (!lastMessage) return
-
-    if (
-      lastMessage.type === 'KOT_ORDER_FIRED' ||
-      lastMessage.type === 'KOT_ORDER_CREATED' ||
-      lastMessage.type === 'kot_order_fired'
-    ) {
-      const normalized = normalizeOrder(lastMessage.data)
-      setTickets((prev) => [normalized, ...prev.filter((t) => t.id !== normalized.id)])
-      success(
-        'Real-Time Order Fired',
-        `New ticket #${normalized.ticketNumber} arrived for ${normalized.tableNumber || 'room'}.`
-      )
-    } else if (
-      lastMessage.type === 'KOT_STATUS_CHANGED' ||
-      lastMessage.type === 'kot_status_changed'
-    ) {
-      const payload = lastMessage.data || {}
-      const targetId = payload.id || payload.orderId || payload.ticketId
-      const newStatus = (payload.status || '').toLowerCase()
-      if (targetId && newStatus) {
-        setTickets((prev) =>
-          prev.map((t) =>
-            t.id === targetId || t.ticketNumber === payload.ticketNumber
-              ? { ...t, status: newStatus as KOTStatus }
-              : t
-          )
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      if (
+        lastMessage.type === 'KOT_ORDER_FIRED' ||
+        lastMessage.type === 'KOT_ORDER_CREATED' ||
+        lastMessage.type === 'kot_order_fired'
+      ) {
+        const normalized = normalizeOrder(lastMessage.data)
+        setTickets((prev) => [normalized, ...prev.filter((t) => t.id !== normalized.id)])
+        success(
+          'Real-Time Order Fired',
+          `New ticket #${normalized.ticketNumber} arrived for ${normalized.tableNumber || 'room'}.`
         )
+      } else if (
+        lastMessage.type === 'KOT_STATUS_CHANGED' ||
+        lastMessage.type === 'kot_status_changed'
+      ) {
+        const payload = lastMessage.data || {}
+        const targetId = payload.id || payload.orderId || payload.ticketId
+        const newStatus = (payload.status || '').toLowerCase()
+        if (targetId && newStatus) {
+          setTickets((prev) =>
+            prev.map((t) =>
+              t.id === targetId || t.ticketNumber === payload.ticketNumber
+                ? { ...t, status: newStatus as KOTStatus }
+                : t
+            )
+          )
+        }
       }
+    })
+    return () => {
+      active = false
     }
   }, [lastMessage, success])
 

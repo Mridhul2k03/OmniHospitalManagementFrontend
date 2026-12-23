@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Building2,
@@ -174,24 +174,20 @@ const PLANS = [
       'Unlimited Properties & Regions',
       'Dynamic Pricing & OTA Channel Sync',
       'Executive & Shareholder Portals',
-      'Dedicated Platform Tenant Controls',
+      'Dedicated Organization Tenant Controls',
     ],
     cta: 'Provision Enterprise',
     highlighted: false,
   },
 ]
 
-function useScrollReveal() {
-  const ref = useRef<HTMLDivElement | null>(null)
-  const [visible, setVisible] = useState(false)
+function useSectionReveal(elementId: string) {
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
 
   useEffect(() => {
-    const el = ref.current
+    if (typeof IntersectionObserver === 'undefined') return
+    const el = document.getElementById(elementId)
     if (!el) return
-    if (typeof IntersectionObserver === 'undefined') {
-      setVisible(true)
-      return
-    }
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
@@ -203,27 +199,25 @@ function useScrollReveal() {
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [elementId])
 
-  return { ref, visible }
+  return visible
 }
 
 export const LandingPage: React.FC = () => {
   const { isAuthenticated, user } = useAuth()
   const [activeTab, setActiveTab] = useState<ModuleTab>('pms')
 
-  const platformReveal = useScrollReveal()
-  const modulesReveal = useScrollReveal()
-  const plansReveal = useScrollReveal()
+  const platformVisible = useSectionReveal('platform')
+  const modulesVisible = useSectionReveal('modules')
+  const plansVisible = useSectionReveal('plans')
 
   const dashboardPath =
-    user?.role === 'super_admin'
-      ? '/ila-admin'
-      : user?.role === 'shareholder'
-        ? '/app/shareholder'
-        : user?.role === 'chef_kitchen'
-          ? '/app/kds'
-          : '/app/frontdesk'
+    user?.role === 'shareholder'
+      ? '/app/shareholder'
+      : user?.role === 'chef_kitchen'
+        ? '/app/kds'
+        : '/app/dashboard'
 
   const activeModule = MODULE_TABS[activeTab]
 
@@ -254,9 +248,6 @@ export const LandingPage: React.FC = () => {
             <a href="#plans" className="transition hover:text-slate-900">
               Plans
             </a>
-            <Link to="/ila-admin/login" className="transition hover:text-amber-600">
-              Platform Admin
-            </Link>
           </nav>
 
           <div className="flex items-center gap-3">
@@ -365,9 +356,8 @@ export const LandingPage: React.FC = () => {
       {/* Interactive Platform Showcase */}
       <section
         id="platform"
-        ref={platformReveal.ref}
         className={`mx-auto max-w-7xl px-6 py-20 transition-all duration-700 ${
-          platformReveal.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+          platformVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
         }`}
       >
         <div className="mb-10 flex flex-col justify-between gap-6 md:flex-row md:items-end">
@@ -454,12 +444,11 @@ export const LandingPage: React.FC = () => {
       {/* Capabilities Grid */}
       <section
         id="modules"
-        ref={modulesReveal.ref}
         className="border-t border-slate-200 bg-slate-50 py-20"
       >
         <div
           className={`mx-auto max-w-7xl px-6 transition-all duration-700 ${
-            modulesReveal.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+            modulesVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
           }`}
         >
           <div className="max-w-2xl">
@@ -476,9 +465,9 @@ export const LandingPage: React.FC = () => {
               return (
                 <div
                   key={cap.title}
-                  style={{ transitionDelay: modulesReveal.visible ? `${idx * 55}ms` : '0ms' }}
+                  style={{ transitionDelay: modulesVisible ? `${idx * 55}ms` : '0ms' }}
                   className={`group rounded-xl border border-slate-200 bg-white p-6 shadow-xs transition-all duration-300 hover:-translate-y-1 hover:border-amber-400 hover:shadow-md ${
-                    modulesReveal.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+                    modulesVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
                   }`}
                 >
                   <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-50 text-amber-600 transition-transform duration-300 group-hover:scale-110">
@@ -496,9 +485,8 @@ export const LandingPage: React.FC = () => {
       {/* Plans Section */}
       <section
         id="plans"
-        ref={plansReveal.ref}
         className={`mx-auto max-w-7xl px-6 py-20 transition-all duration-700 ${
-          plansReveal.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+          plansVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
         }`}
       >
         <div className="text-center">
@@ -514,7 +502,7 @@ export const LandingPage: React.FC = () => {
           {PLANS.map((plan, idx) => (
             <div
               key={plan.name}
-              style={{ transitionDelay: plansReveal.visible ? `${idx * 90}ms` : '0ms' }}
+              style={{ transitionDelay: plansVisible ? `${idx * 90}ms` : '0ms' }}
               className={`flex flex-col justify-between rounded-2xl border p-8 transition-all duration-300 hover:-translate-y-1 ${
                 plan.highlighted
                   ? 'border-amber-400 bg-white shadow-xl shadow-amber-500/10 ring-1 ring-amber-400/30 hover:shadow-2xl hover:shadow-amber-500/15'
@@ -570,9 +558,6 @@ export const LandingPage: React.FC = () => {
             </Link>
             <Link to="/auth/register" className="hover:text-slate-900">
               Register Property
-            </Link>
-            <Link to="/ila-admin/login" className="hover:text-slate-900">
-              ILA Platform Admin
             </Link>
           </div>
         </div>

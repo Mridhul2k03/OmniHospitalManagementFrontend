@@ -10,9 +10,9 @@ export const Breadcrumbs: React.FC = () => {
 
   return (
     <nav className="flex items-center gap-1.5 px-6 py-2.5 text-xs text-muted-foreground border-b border-border/50 bg-background/50">
-      <Link to="/app/frontdesk" className="flex items-center gap-1 hover:text-foreground transition-colors">
+      <Link to="/app/dashboard" className="flex items-center gap-1 hover:text-foreground transition-colors">
         <Home className="h-3.5 w-3.5" />
-        <span>HMS</span>
+        <span>HMOS</span>
       </Link>
       {pathnames.map((name, index) => {
         const routeTo = `/app/${pathnames.slice(0, index + 1).join('/')}`

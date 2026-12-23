@@ -2,6 +2,7 @@ import React from 'react'
 import { Outlet, Link } from 'react-router-dom'
 import { Flame, ArrowLeft, Wifi } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 
 export const KDSLayout: React.FC = () => {
   return (
@@ -9,7 +10,7 @@ export const KDSLayout: React.FC = () => {
       {/* High-Contrast Kitchen Header */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900 px-6">
         <div className="flex items-center gap-3">
-          <Link to="/app/frontdesk">
+          <Link to="/app/dashboard">
             <Button variant="ghost" size="sm" className="text-slate-400 hover:text-white">
               <ArrowLeft className="h-4 w-4 mr-1.5" />
               Exit KDS
@@ -40,7 +41,9 @@ export const KDSLayout: React.FC = () => {
 
       {/* Fullscreen Workspace */}
       <main className="flex-1 p-6 overflow-x-auto">
-        <Outlet />
+        <ErrorBoundary compact>
+          <Outlet />
+        </ErrorBoundary>
       </main>
     </div>
   )

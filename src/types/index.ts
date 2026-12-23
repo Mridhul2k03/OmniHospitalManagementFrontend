@@ -5,7 +5,6 @@
 
 // --- AUTH & ROLES ---
 export type UserRole =
-  | 'super_admin'
   | 'org_admin'
   | 'property_manager'
   | 'front_desk'
@@ -20,7 +19,11 @@ export type UserRole =
   | 'ceo'
   | 'operations_director'
   | 'shareholder'
+  | 'security_staff'
   | 'security_gate'
+  | 'transport_dispatcher'
+  | 'driver'
+  | 'transport_vendor'
   | 'transport'
   | 'guest'
 
@@ -207,6 +210,8 @@ export interface Reservation {
   roomNumber?: string
   checkInDate: string
   checkOutDate: string
+  checkInTime?: string
+  checkOutTime?: string
   nightsCount: number
   adultsCount: number
   childrenCount: number
@@ -214,8 +219,9 @@ export interface Reservation {
   totalAmount: number
   paidAmount: number
   balanceAmount: number
-  channel: 'direct' | 'ota_booking' | 'ota_expedia' | 'corporate' | 'walk_in'
+  channel: 'direct' | 'ota_booking' | 'ota_expedia' | 'corporate' | 'walk_in' | string
   createdDate: string
+  specialRequests?: string
   sourceNotes?: string
   digitalSignatureUrl?: string
   emergencyContact?: {
@@ -497,10 +503,41 @@ export interface GateVisitorLog {
   status: 'inside' | 'exited'
 }
 
+export type CloakroomSlotStatus = 'available' | 'occupied' | 'maintenance'
+
+export interface CloakroomSlot {
+  id: string
+  propertyId: string
+  sectionId: string
+  sectionName: string
+  sectionCode: string
+  category: 'general' | 'vip' | 'cold_storage' | 'oversized' | string
+  slotNumber: string
+  status: CloakroomSlotStatus
+  activeTicketId?: string | null
+  activeTicketNumber?: string | null
+  activeGuestName?: string | null
+  notes?: string
+}
+
+export interface CloakroomSection {
+  id: string
+  propertyId: string
+  name: string
+  code: string
+  category: 'general' | 'vip' | 'cold_storage' | 'oversized' | string
+  description?: string
+  totalSlots: number
+  availableSlots: number
+  occupiedSlots: number
+  slots: CloakroomSlot[]
+}
+
 export interface CloakroomTicket {
   id: string
   ticketNumber: string // e.g. "CLOAK-8021"
   propertyId: string
+  slotId?: string | null
   ownerName: string
   roomNumber?: string
   contactPhone: string
@@ -544,12 +581,17 @@ export type TripStatus =
   | 'quoted'
   | 'assigned'
   | 'driver_confirmed'
+  | 'en_route_pickup'
+  | 'arrived_pickup'
+  | 'in_transit'
+  | 'arrived_dropoff'
   | 'en_route'
   | 'arrived'
   | 'picked_up'
   | 'completed'
   | 'billed'
   | 'cancelled'
+  | 'no_show'
 
 export interface TransportTrip {
   id: string
@@ -562,11 +604,15 @@ export interface TransportTrip {
   pickupLocation: string
   dropoffLocation: string
   scheduledTime: string
-  vehicleType: 'Sedan' | 'Luxury SUV' | 'Van' | 'Executive Coach'
+  vehicleId?: string | null
+  vehicleName?: string
+  vehicleType: string
+  driverId?: string | null
   driverName?: string
   driverPhone?: string
   vehiclePlate?: string
   fare: number
+  billedChargeEventId?: string | null
   status: TripStatus
 }
 
@@ -665,13 +711,22 @@ export interface PropertyPerformance {
   margin: number
 }
 
+export type TransportVehicleStatus = 'active' | 'maintenance' | 'out_of_service' | 'retired'
+
 export interface TransportVehicle {
   id: string
-  plateNumber: string
-  model: string
-  vehicleType: string
+  propertyId?: string | null
+  name: string
+  licensePlate: string
+  category: string
   capacity: number
-  status: 'available' | 'in_transit' | 'maintenance'
+  status: TransportVehicleStatus | string
+  make?: string
+  model?: string
+  vendorName?: string
+  vendorUserId?: string | null
+  plateNumber?: string
+  vehicleType?: string
 }
 
 export interface Driver {
@@ -714,8 +769,10 @@ export interface InstitutionTenant {
   id: string
   name: string
   slug: string
+  code?: string
   institution_type?: 'luxury_hospitality_chain' | 'boutique_hotel' | 'resort_hotel' | 'commercial_property' | string
   subscription_tier?: SubscriptionTier | 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE'
+  subscription_status?: string
   is_default?: boolean
   domain?: string
   features?: Record<string, boolean>
@@ -800,41 +857,6 @@ export interface AuditLogItem {
   description: string
   ip_address?: string
   timestamp: string
-}
-
-// --- SUPERADMIN PLATFORM CONTROL TYPES ---
-export interface ClientOrganization {
-  id: string
-  name: string
-  code: string
-  legal_name?: string
-  contact_email: string
-  contact_phone?: string
-  address?: string
-  subscription_tier: SubscriptionTier | 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE'
-  is_active: boolean
-  created_at: string
-  updated_at?: string
-  users_count?: number
-  properties_count?: number
-}
-
-export interface PlatformUser {
-  id: string
-  email: string
-  username: string
-  first_name?: string
-  last_name?: string
-  full_name?: string
-  role: UserRole | string
-  organization?: string | null
-  organization_name?: string | null
-  phone_number?: string
-  is_active: boolean
-  is_staff?: boolean
-  is_superuser?: boolean
-  is_2fa_enabled?: boolean
-  date_joined: string
 }
 
 

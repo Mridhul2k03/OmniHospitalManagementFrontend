@@ -7,6 +7,8 @@ import {
   BanquetVenue,
   BanquetEvent,
   CloakroomTicket,
+  CloakroomSection,
+  CloakroomSlot,
   OTAChannelConnection,
   StaffEmployee,
 } from '@/types'
@@ -84,17 +86,57 @@ export const eventsApi = {
 }
 
 export const cloakroomApi = {
-  getTickets: async (): Promise<CloakroomTicket[]> => {
-    const res = await apiClient.get<CloakroomTicket[]>('/cloakroom/tickets/')
+  getTickets: async (params?: { propertyId?: string; status?: string }): Promise<CloakroomTicket[]> => {
+    const res = await apiClient.get<CloakroomTicket[]>('/cloakroom/tickets/', { params })
     return res.data || []
   },
-  issueTicket: async (ticket: Partial<CloakroomTicket>): Promise<CloakroomTicket> => {
+  issueTicket: async (ticket: Partial<CloakroomTicket> & { slotId?: string }): Promise<CloakroomTicket> => {
     const res = await apiClient.post<CloakroomTicket>('/cloakroom/tickets/', ticket)
     return res.data
   },
   releaseTicket: async (id: string): Promise<CloakroomTicket> => {
     const res = await apiClient.post<CloakroomTicket>(`/cloakroom/tickets/${id}/release/`)
     return res.data
+  },
+  getSections: async (propertyId?: string): Promise<CloakroomSection[]> => {
+    const res = await apiClient.get<CloakroomSection[]>('/cloakroom/sections/', {
+      params: propertyId ? { propertyId } : undefined,
+    })
+    return Array.isArray(res.data) ? res.data : []
+  },
+  createSection: async (payload: {
+    propertyId: string
+    name: string
+    code: string
+    category: string
+    description?: string
+    startNumber?: number
+    slotCount?: number
+  }): Promise<CloakroomSection> => {
+    const res = await apiClient.post<CloakroomSection>('/cloakroom/sections/', payload)
+    return res.data
+  },
+  deleteSection: async (sectionId: string): Promise<void> => {
+    await apiClient.delete(`/cloakroom/sections/${sectionId}/`)
+  },
+  createSlot: async (payload: {
+    propertyId: string
+    sectionId: string
+    slotNumber: string
+    notes?: string
+  }): Promise<CloakroomSlot> => {
+    const res = await apiClient.post<CloakroomSlot>('/cloakroom/slots/', payload)
+    return res.data
+  },
+  updateSlotStatus: async (
+    slotId: string,
+    status: 'available' | 'maintenance'
+  ): Promise<CloakroomSlot> => {
+    const res = await apiClient.patch<CloakroomSlot>(`/cloakroom/slots/${slotId}/`, { status })
+    return res.data
+  },
+  deleteSlot: async (slotId: string): Promise<void> => {
+    await apiClient.delete(`/cloakroom/slots/${slotId}/`)
   },
 }
 
@@ -188,5 +230,35 @@ export const operationsApi = {
   }>> => {
     const res = await apiClient.get<any>('/inventory/po/')
     return Array.isArray(res.data) ? res.data : (res.data?.data || res.data?.results || [])
+  },
+
+  receivePurchaseOrder: async (poId: string): Promise<any> => {
+    const res = await apiClient.post<any>(`/inventory/po/${poId}/receive/`)
+    return res.data
+  },
+
+  consumeInventoryStock: async (itemId: string, payload: { quantity: number; reason?: string }): Promise<any> => {
+    const res = await apiClient.post<any>(`/inventory/stock/${itemId}/consume/`, payload)
+    return res.data
+  },
+
+  getInventoryMovements: async (): Promise<any[]> => {
+    const res = await apiClient.get<any>('/inventory/movements/')
+    return Array.isArray(res.data) ? res.data : (res.data?.data || res.data?.results || [])
+  },
+
+  checkVenueAvailability: async (venueId: string, params: { startDate: string; endDate: string }): Promise<any> => {
+    const res = await apiClient.get<any>(`/events/venues/${venueId}/availability/`, { params })
+    return res.data
+  },
+
+  replayOperationalEvents: async (params: { channel?: string; since?: number; propertyId?: string }): Promise<any[]> => {
+    const res = await apiClient.get<any>('/events/replay/', { params })
+    return Array.isArray(res.data) ? res.data : (res.data?.events || res.data?.data || [])
+  },
+
+  ackOperationalEvent: async (eventId: string): Promise<any> => {
+    const res = await apiClient.post<any>('/events/ack/', { eventId })
+    return res.data
   },
 }

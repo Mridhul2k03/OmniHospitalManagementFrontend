@@ -12,16 +12,19 @@ describe('Tenant & Multi-Property Isolation Engine', () => {
     const testPropId = 'prop-grand-horizon-ny'
 
     localStorage.setItem('hms_active_org_id', testOrgId)
-    localStorage.setItem('hms_active_property_id', testPropId)
-    localStorage.setItem('hms_access_token', 'test-jwt-access-token')
+    localStorage.setItem('omni_active_property_id', testPropId)
+    localStorage.setItem('omni_access_token', 'test-jwt-access-token')
+    document.cookie = 'csrftoken=csrf-test-token'
 
-    // Simulate request interceptor
-    const dummyConfig = { headers: {} as Record<string, string> }
+    // Simulate unsafe POST request interceptor
+    const dummyConfig = { method: 'post', headers: {} as Record<string, string> }
     const interceptor = (apiClient.interceptors.request as any).handlers[0].fulfilled
     const resultConfig = interceptor(dummyConfig)
 
     expect(resultConfig.headers['X-Organization-ID']).toBe(testOrgId)
     expect(resultConfig.headers['X-Property-ID']).toBe(testPropId)
+    expect(resultConfig.headers['X-Correlation-ID']).toBeTruthy()
+    expect(resultConfig.headers['X-CSRFToken']).toBe('csrf-test-token')
     expect(resultConfig.headers.Authorization).toBe('Bearer test-jwt-access-token')
   })
 

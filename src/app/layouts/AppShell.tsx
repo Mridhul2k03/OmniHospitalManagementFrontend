@@ -1,55 +1,40 @@
 import React, { useState } from 'react'
-import { Outlet, Link } from 'react-router-dom'
+import { Outlet } from 'react-router-dom'
 import { Sidebar } from '@/components/navigation/Sidebar'
 import { Topbar } from '@/components/navigation/Topbar'
 import { Breadcrumbs } from '@/components/navigation/Breadcrumbs'
-import { useAuth } from '@/auth/useAuth'
-import { ShieldCheck, Sparkles, ArrowRight } from 'lucide-react'
+import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 
 export const AppShell: React.FC = () => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
-  const { user } = useAuth()
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
 
-  const isSuperAdmin = Boolean(
-    user?.role === 'super_admin' ||
-    user?.permissions?.includes('*')
-  )
-
-  const activeTenantSlug = localStorage.getItem('omni_active_tenant_slug') || user?.organizationName || 'Hotel Tenant'
+  const handleToggleSidebar = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setIsMobileSidebarOpen((prev) => !prev)
+    } else {
+      setIsSidebarCollapsed((prev) => !prev)
+    }
+  }
 
   return (
-    <div className="flex min-h-screen w-full bg-background text-foreground flex-col">
-      {/* ILA SaaS SuperAdmin Active Workspace Inspection Banner */}
-      {isSuperAdmin && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between text-xs z-50 shrink-0">
-          <div className="flex items-center gap-2 text-amber-900 font-medium">
-            <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-            <span>
-              ILA Platform SuperAdmin • Inspecting Tenant: <strong className="text-amber-950 uppercase font-mono">{activeTenantSlug}</strong>
-            </span>
-          </div>
-          <Link
-            to="/ila-admin"
-            className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg text-xs shadow-xs transition-all"
-          >
-            <span>Return to ILA Console</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-      )}
+    <div className="flex min-h-screen w-full bg-background text-foreground">
+      {/* Responsive Navigation Sidebar (Desktop + Mobile Drawer) */}
+      <Sidebar
+        isCollapsed={isSidebarCollapsed}
+        isMobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+      />
 
-      <div className="flex flex-1 w-full min-h-0">
-        {/* Responsive Left Navigation */}
-        <Sidebar isCollapsed={isSidebarCollapsed} />
-
-        {/* Main Workspace Layout */}
-        <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-          <Topbar onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)} />
-          <Breadcrumbs />
-          <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+      {/* Main Workspace Layout */}
+      <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
+        <Topbar onToggleSidebar={handleToggleSidebar} />
+        <Breadcrumbs />
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          <ErrorBoundary compact>
             <Outlet />
-          </main>
-        </div>
+          </ErrorBoundary>
+        </main>
       </div>
     </div>
   )

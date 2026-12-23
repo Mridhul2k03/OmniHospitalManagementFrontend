@@ -1,56 +1,66 @@
-# Hospitality Management Operating System — Frontend Architecture
+# OMNI HMOS — Client Frontend Architecture
 
 ## 1. Architectural Philosophy
-The OmniHospitality frontend is built on a **domain/feature-driven modular architecture** consuming the Django REST Framework (DRF) backend as the authoritative single source of truth.
+The OMNI HMOS frontend is a **client-facing Hospitality Management SaaS Application** built on a domain/feature-driven modular architecture, consuming the Django REST Framework (DRF) `/api/v1` backend as the single source of truth.
 
 ```text
 src/
 ├── app/
-│   ├── router/          # Declarative AppRouter with role and auth route guards
-│   ├── providers/       # Composed QueryClient, Auth, Tenant, Toast providers
-│   ├── layouts/         # AppShell, ShareholderLayout, KDSLayout, AuthLayout
-│   └── config/          # Environment configuration
+│   ├── config/          # Environment configuration (env.ts)
+│   ├── layouts/         # AppShell, AuthLayout, KDSLayout, ShareholderLayout
+│   ├── providers/       # Composed QueryClient, Auth, Tenant, Subscription, Toast providers
+│   └── router/          # Declarative AppRouter with RequireAuth, RequireRole, RequirePlan, ErrorBoundary
 ├── api/
-│   ├── client/          # Axios instance with JWT refresh & Tenant headers, WebSocket client
-│   └── errors/          # DRF error normalizer
-├── auth/                # AuthContext, useAuth, RequireAuth, RequireRole, RequirePermission
-├── context/             # TenantContext (Organization & Active Property switching)
+│   ├── client/          # Axios instance (JWT cookie/Bearer refresh, X-Tenant-ID) & WebSocketManager
+│   ├── endpoints/       # Domain API modules (auth, rooms, reservations, folios, dining, etc.)
+│   └── query-keys/      # Canonical TanStack Query cache keys (QUERY_KEYS)
+├── auth/                # AuthContext, useAuth, RequireAuth, RequireRole, RequirePermission, RequirePlan
+├── constants/
+│   └── navigation.ts    # Centralized permission-, property-, and plan-aware client navigation
+├── context/             # TenantContext & SubscriptionContext
 ├── components/
-│   ├── ui/              # Enterprise Design System tokens & base primitives
-│   ├── feedback/        # Global React ErrorBoundary with recovery interface
-│   └── navigation/      # Role-filtered Sidebar, Topbar, Breadcrumbs
-├── features/            # Business feature domains
-│   ├── corporate/       # President, CEO, VP, Operations Director Dashboards
-│   ├── shareholder/     # Dedicated Read-Only Investor Relations Portal
+│   ├── ui/              # Tailwind + shadcn/Base UI primitives & design tokens
+│   ├── feedback/        # ErrorBoundary (global & compact route-level)
+│   ├── navigation/      # Responsive Sidebar (desktop + mobile drawer), Topbar, Breadcrumbs
+│   └── subscription/    # SubscriptionUpgradeModal
+├── features/            # Hospitality business domains
+│   ├── dashboard/       # Role-aware ClientDashboardPage (pages/, components/, hooks/, types/)
+│   ├── landing/         # Public product landing page
+│   ├── auth/            # LoginView, RegisterView (with Email/Phone OTP), AccessDeniedView
+│   ├── corporate/       # ExecutiveDashboard (President, CEO, VP, Ops Director)
+│   ├── shareholder/     # Strictly read-only ShareholderPortal
 │   ├── frontdesk/       # Operational arrivals, departures, room allocation, check-in
-│   ├── rooms/           # Room Availability Matrix, interactive rack, state machine
-│   ├── reservations/    # Master booking manifest, digital pre-arrival check-in
-│   ├── folio/           # Unified master guest folios, categorized charges, settlements
-│   ├── housekeeping/    # Room turnover task queue, hygiene checklists, lost & found
-│   ├── maintenance/     # Work order tickets, SLA monitoring, parts allocation
-│   ├── restaurant/      # Point of Sale, table floor layout, active checks, room posting
-│   ├── kitchen/         # Kitchen Display System (KDS), real-time KOT queues, bump buttons
-│   ├── events/          # Banquets, venues, group room blocks, event contracts
-│   ├── spa/             # Lotus wellness appointments, therapist rosters, room billing
-│   ├── finance/         # Cashier drawer balancing, ledger, automated night audit
-│   ├── inventory/       # Central storehouse, par levels, automated purchase orders
-│   ├── hr/              # Staff rosters, shifts, biometric web clock-in
-│   ├── security/        # Perimeter gate console, visitor passes, vehicle logging
-│   ├── cloakroom/       # Luggage tags, barcode receipts, vault storage, claim verification
-│   ├── transport/       # Fleet dispatch board, limousine chauffeur bookings
-│   ├── pricing/         # Dynamic pricing rules, surge demand bands, manual overrides
-│   ├── channels/        # Two-way OTA distribution sync, parity monitor, error logs
-│   ├── loyalty/         # Guest VIP tiers, points ledger, reputation review sentiment
-│   └── settings/        # Property parameters, check-in/out policies, tax codes
-└── types/               # Exhaustive domain types aligned with DRF backend contracts
+│   ├── rooms/           # RoomBoardView interactive rack & state machine
+│   ├── reservations/    # ReservationsHub & DigitalCheckInView
+│   ├── folio/           # FoliosHub (charges, voids, settlements, PDF invoice)
+│   ├── housekeeping/    # HousekeepingHub (turnover checklists, lost & found)
+│   ├── maintenance/     # MaintenanceHub (work orders, SLA tracking)
+│   ├── restaurant/      # RestaurantPOS (tables, menu, KOT firing, room posting)
+│   ├── kitchen/         # KitchenDisplaySystem (KDS)
+│   ├── events/          # EventsHub (banquets, venues, BEO folios)
+│   ├── spa/             # SpaHub (treatments, appointments)
+│   ├── finance/         # FinanceHub (cashier reconciliation, night audit, GL CSV)
+│   ├── inventory/       # InventoryHub (stock items, audit, purchase orders)
+│   ├── hr/              # HRHub (staff roster & attendance)
+│   ├── security/        # SecurityGateHub (visitor & vehicle gate logs)
+│   ├── cloakroom/       # CloakroomHub (luggage custody & release)
+│   ├── transport/       # TransportHub (fleet & chauffeur dispatch)
+│   ├── pricing/         # DynamicPricingHub (demand bands & manual overrides)
+│   ├── channels/        # ChannelsHub (2-way OTA distribution)
+│   ├── loyalty/         # LoyaltyHub (VIP tiers, guest reviews, promo campaigns)
+│   ├── settings/        # SettingsHub + relocated components/HotelSelectionsManager
+│   └── system/          # Client-scoped connectivity & session diagnostics (SystemStatusHub)
+├── hooks/               # WebSocket hooks
+├── lib/                 # Shared utilities
+├── test/                # Vitest + Testing Library unit tests
+└── types/               # Client domain types aligned with DRF contracts
 ```
 
-## 2. Multi-Tenant Context Isolation
-When an operator changes the active property via the Topbar:
-1. `hms_active_property_id` is updated in `localStorage`.
-2. The Axios request interceptor injects `X-Property-ID` and `X-Organization-ID` on all subsequent API calls.
-3. TanStack Query cache is automatically purged and invalidated to prevent cross-property data bleed in the browser.
+## 2. Multi-Tenant & Property Isolation
+1. Public onboarding endpoints (`/auth/register/*`) omit `X-Tenant-ID` and `Authorization`.
+2. Authenticated sessions inject `X-Tenant-ID`, `X-Organization-ID`, and `X-Property-ID` headers via `apiClient`.
+3. Switching the active property in `Topbar` updates `hms_active_property_id` and invalidates TanStack Query caches to prevent cross-property data leakage.
 
 ## 3. Authoritative Contract Boundary
-- Pricing, taxes, folio balances, and state transitions are **strictly calculated by the backend**.
-- The React frontend provides high-density, low-latency interaction, optimistic feedback where safe, and strict validation UX.
+- All authentication, OTP verification, pricing, taxes, folio balances, and workflow state transitions are enforced by the DRF backend.
+- Platform-level ILA SuperAdmin functionality is excluded from this repository.

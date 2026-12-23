@@ -1,13 +1,19 @@
 import React, { createContext, useState, useEffect, useCallback } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { AuthenticatedUser, AuthTokens, UserRole, InstitutionTenant } from '@/types'
 import { wsManager } from '@/api/client/websocket'
 import { authApi, RegisterPayload, RegisterResponse } from '@/api/endpoints/auth.api'
+import {
+  evaluatePermission,
+  getEffectivePermissions,
+  isPlatformOnlyRole,
+  normalizeRole,
+} from '@/constants/permissions'
 
 export interface LoginParams {
   email: string
   password?: string
   tenantId?: string
-  role?: UserRole
 }
 
 export interface AuthContextType {
@@ -19,7 +25,7 @@ export interface AuthContextType {
   isLoading: boolean
   error?: string | null
   clearError?: () => void
-  login: (params: LoginParams | string, legacyRole?: UserRole) => Promise<void>
+  login: (params: LoginParams | string, legacyRole?: UserRole) => Promise<AuthenticatedUser>
   register?: (payload: RegisterPayload) => Promise<RegisterResponse>
   logout: () => Promise<void> | void
   switchTenant?: (tenantId: string) => Promise<void>
@@ -30,7 +36,27 @@ export interface AuthContextType {
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
+const ALL_AUTH_STORAGE_KEYS = [
+  'omni_auth_user',
+  'hms_auth_user',
+  'omni_access_token',
+  'omni_refresh_token',
+  'hms_access_token',
+  'hms_refresh_token',
+  'omni_active_tenant_id',
+  'omni_active_tenant_slug',
+  'omni_active_property_id',
+  'hms_active_org_id',
+  'hms_active_property_id',
+  'hms_subscription_plan',
+]
+
+function clearAllAuthStorage(): void {
+  ALL_AUTH_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key))
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const queryClient = useQueryClient()
   const [user, setUser] = useState<AuthenticatedUser | null>(null)
   const [activeTenant, setActiveTenant] = useState<InstitutionTenant | null>(null)
   const [accessibleTenants, setAccessibleTenants] = useState<InstitutionTenant[]>([])
@@ -40,31 +66,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const clearError = useCallback(() => setError(null), [])
 
+  const applySessionCleared = useCallback(() => {
+    setUser(null)
+    setActiveTenant(null)
+    setAccessibleTenants([])
+    setTokens(null)
+    clearAllAuthStorage()
+    wsManager.disconnect()
+    queryClient.clear()
+    window.dispatchEvent(new Event('omni_session_cleared'))
+  }, [queryClient])
+
   // On Application Boot: Verify HttpOnly Session Cookie with GET /api/v1/auth/me/
   useEffect(() => {
     let isMounted = true
 
     const verifySession = async () => {
       setIsLoading(true)
+      void authApi.initCsrf().catch(() => {})
       try {
-        // Attempt session verification using HttpOnly cookies
         const meData = await authApi.getMe()
         if (!isMounted) return
 
         if (meData && meData.user) {
           const authUser = meData.user
-          const activeT =
-            meData.active_tenant ||
-            meData.accessible_tenants?.[0] || {
-              id: '7d18388a-872b-4d2b-b42a-f658c03e9e60',
-              name: 'Grand Horizon Hospitality Group',
-              slug: 'ghhg',
-            }
+          if (isPlatformOnlyRole(authUser.role, authUser.is_superuser)) {
+            applySessionCleared()
+            setError('Platform SuperAdmin accounts are not supported in the Client Hospitality Portal.')
+            return
+          }
 
-          const defaultRole: UserRole = authUser.is_staff ? 'super_admin' : 'property_manager'
-          const rawRole = (authUser.role || defaultRole).toLowerCase()
-          const isSuper = authUser.is_superuser || (authUser.is_staff && rawRole === 'super_admin') || rawRole === 'super_admin'
-          const finalRole: UserRole = isSuper ? 'super_admin' : (rawRole as UserRole)
+          const activeT = meData.active_tenant || meData.accessible_tenants?.[0] || null
+          const finalRole = normalizeRole(authUser.role || (authUser.is_staff ? 'org_admin' : 'property_manager'))
 
           const authenticatedUser: AuthenticatedUser = {
             id: authUser.id,
@@ -72,39 +105,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             firstName: authUser.first_name || authUser.full_name?.split(' ')[0] || 'User',
             lastName: authUser.last_name || authUser.full_name?.split(' ').slice(1).join(' ') || '',
             role: finalRole,
-            organizationId: activeT.id,
-            organizationName: activeT.name,
-            propertyIds: meData.accessible_tenants?.map((t: InstitutionTenant) => t.id) || [activeT.id],
-            assignedPropertyId: activeT.id,
-            permissions: isSuper ? ['*'] : (meData.permissions || ['property:manage', 'rooms:manage', 'frontoffice:view']),
+            organizationId: activeT?.id || '',
+            organizationName: activeT?.name || '',
+            propertyIds: meData.accessible_tenants?.map((t: InstitutionTenant) => t.id) || (activeT ? [activeT.id] : []),
+            assignedPropertyId: activeT?.id,
+            permissions: getEffectivePermissions({
+              id: authUser.id,
+              email: authUser.email,
+              firstName: authUser.first_name || 'User',
+              lastName: authUser.last_name || '',
+              role: finalRole,
+              organizationId: activeT?.id || '',
+              organizationName: activeT?.name || '',
+              propertyIds: [],
+              permissions: meData.permissions || [],
+            }),
           }
 
           setUser(authenticatedUser)
           setActiveTenant(activeT)
-          setAccessibleTenants(meData.accessible_tenants || [activeT])
+          setAccessibleTenants(meData.accessible_tenants || (activeT ? [activeT] : []))
           localStorage.setItem('omni_auth_user', JSON.stringify(authenticatedUser))
-          localStorage.setItem('omni_active_tenant_id', activeT.id)
-          localStorage.setItem('omni_active_tenant_slug', activeT.slug)
+          if (activeT?.id) localStorage.setItem('omni_active_tenant_id', activeT.id)
+          if (activeT?.slug) localStorage.setItem('omni_active_tenant_slug', activeT.slug)
         } else {
           setUser(null)
         }
-      } catch {
+      } catch (err: unknown) {
         if (!isMounted) return
-        // Check if there is an existing cached user session in localStorage
+        const status = (err as { status?: number })?.status
+        if (status === 401 || status === 403) {
+          applySessionCleared()
+          return
+        }
+
         const savedUser = localStorage.getItem('omni_auth_user') || localStorage.getItem('hms_auth_user')
         if (savedUser) {
           try {
-            const parsed = JSON.parse(savedUser)
-            setUser(parsed)
-            const defaultTenant: InstitutionTenant = {
-              id: parsed.organizationId || '7d18388a-872b-4d2b-b42a-f658c03e9e60',
-              name: parsed.organizationName || 'Grand Horizon Hospitality Group',
-              slug: 'ghhg',
+            const parsed = JSON.parse(savedUser) as AuthenticatedUser
+            if (isPlatformOnlyRole(parsed.role)) {
+              applySessionCleared()
+              return
             }
-            setActiveTenant(defaultTenant)
-            setAccessibleTenants([defaultTenant])
+            setUser(parsed)
+            if (parsed.organizationId) {
+              const cachedTenant: InstitutionTenant = {
+                id: parsed.organizationId,
+                name: parsed.organizationName || '',
+                slug: localStorage.getItem('omni_active_tenant_slug') || '',
+              }
+              setActiveTenant(cachedTenant)
+              setAccessibleTenants([cachedTenant])
+            }
           } catch {
-            setUser(null)
+            applySessionCleared()
           }
         } else {
           setUser(null)
@@ -118,18 +172,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     verifySession()
 
-    // Listen for session expiration events emitted by axios response interceptor
     const handleSessionExpired = () => {
-      setUser(null)
-      setActiveTenant(null)
-      setTokens(null)
-      localStorage.removeItem('omni_auth_user')
-      localStorage.removeItem('hms_auth_user')
-      localStorage.removeItem('omni_access_token')
-      localStorage.removeItem('omni_refresh_token')
-      localStorage.removeItem('hms_access_token')
-      localStorage.removeItem('hms_refresh_token')
-      wsManager.disconnect()
+      applySessionCleared()
     }
 
     window.addEventListener('omni_session_expired', handleSessionExpired)
@@ -140,16 +184,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('omni_session_expired', handleSessionExpired)
       window.removeEventListener('hms_session_expired', handleSessionExpired)
     }
-  }, [])
+  }, [applySessionCleared])
 
-  // Synchronize active properties & WebSocket connection on user change
+  // Synchronize active organization & WebSocket connection on user change
   useEffect(() => {
     if (user) {
       localStorage.setItem('omni_auth_user', JSON.stringify(user))
       localStorage.setItem('hms_auth_user', JSON.stringify(user))
-      localStorage.setItem('hms_active_org_id', user.organizationId)
-      if (user.assignedPropertyId) {
-        localStorage.setItem('hms_active_property_id', user.assignedPropertyId)
+      if (user.organizationId) {
+        localStorage.setItem('hms_active_org_id', user.organizationId)
       }
       wsManager.connect(tokens?.access)
     } else {
@@ -157,113 +200,168 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user, tokens])
 
-  // Real Login with HttpOnly Cookie Handling & Demo Fallback
+  // Real Login with HttpOnly Cookie / Bearer Token Handling (No Demo Fallbacks)
   const login = useCallback(
-    async (params: LoginParams | string, legacyRole?: UserRole) => {
+    async (params: LoginParams | string): Promise<AuthenticatedUser> => {
       setIsLoading(true)
       setError(null)
 
       const email = typeof params === 'string' ? params : params.email
-      const password = typeof params === 'string' ? 'Password123!' : params.password || 'Password123!'
-      const requestedRole = typeof params === 'string' ? legacyRole : params.role
-      const tenantSlug = typeof params === 'object' && params.tenantId ? params.tenantId : 'ghhg'
+      const password = typeof params === 'string' ? '' : params.password || ''
+      const tenantSlug = typeof params === 'object' && params.tenantId ? params.tenantId.trim() : ''
 
       if (tenantSlug) {
         localStorage.setItem('omni_active_tenant_slug', tenantSlug)
+      } else {
+        localStorage.removeItem('omni_active_tenant_slug')
       }
 
       try {
-        // Authenticate via authoritative backend POST /api/v1/auth/login/
-        // Server will set Set-Cookie: access_token and refresh_token
         const loginData = await authApi.login({ email, password })
 
-        if (loginData && loginData.user) {
-          const authUser = loginData.user
-          const activeT =
-            loginData.active_tenant ||
-            loginData.accessible_tenants?.[0] || {
-              id: '7d18388a-872b-4d2b-b42a-f658c03e9e60',
-              name: 'Grand Horizon Hospitality Group',
-              slug: tenantSlug,
-            }
+        if (!loginData || !loginData.user) {
+          throw new Error('Invalid authentication response from server.')
+        }
 
-          if (loginData.access) {
-            setTokens({
-              access: loginData.access,
-              refresh: loginData.refresh || '',
-            })
-            localStorage.setItem('omni_access_token', loginData.access)
-            localStorage.setItem('hms_access_token', loginData.access)
-          }
+        const authUser = loginData.user
 
-          const defaultRole: UserRole = authUser.is_staff ? 'super_admin' : 'property_manager'
-          const rawRole = (authUser.role || defaultRole).toLowerCase()
-          const isSuper = authUser.is_superuser || (authUser.is_staff && rawRole === 'super_admin') || rawRole === 'super_admin'
-          const finalRole: UserRole = (requestedRole ? requestedRole.toLowerCase() : (isSuper ? 'super_admin' : rawRole)) as UserRole
+        // Reject platform-only SUPER_ADMIN accounts from client hospitality portal
+        if (isPlatformOnlyRole(authUser.role, authUser.is_superuser)) {
+          applySessionCleared()
+          const platformErr = new Error(
+            'Access Denied: Platform SuperAdmin accounts are not permitted in the Client Hospitality Portal.'
+          )
+          setError(platformErr.message)
+          throw platformErr
+        }
 
-          const resolvedUser: AuthenticatedUser = {
+        const activeT = loginData.active_tenant || loginData.accessible_tenants?.[0] || null
+
+        if (loginData.access) {
+          setTokens({
+            access: loginData.access,
+            refresh: loginData.refresh || '',
+          })
+          localStorage.setItem('omni_access_token', loginData.access)
+          localStorage.setItem('hms_access_token', loginData.access)
+        }
+        if (loginData.refresh) {
+          localStorage.setItem('omni_refresh_token', loginData.refresh)
+          localStorage.setItem('hms_refresh_token', loginData.refresh)
+        }
+
+        const finalRole = normalizeRole(authUser.role || (authUser.is_staff ? 'org_admin' : 'property_manager'))
+
+        const resolvedUser: AuthenticatedUser = {
+          id: authUser.id,
+          email: authUser.email,
+          firstName: authUser.first_name || authUser.full_name?.split(' ')[0] || 'User',
+          lastName: authUser.last_name || authUser.full_name?.split(' ').slice(1).join(' ') || '',
+          role: finalRole,
+          organizationId: activeT?.id || '',
+          organizationName: activeT?.name || '',
+          propertyIds: loginData.accessible_tenants?.map((t: InstitutionTenant) => t.id) || (activeT ? [activeT.id] : []),
+          assignedPropertyId: activeT?.id,
+          permissions: getEffectivePermissions({
             id: authUser.id,
             email: authUser.email,
-            firstName: authUser.first_name || authUser.full_name?.split(' ')[0] || 'User',
-            lastName: authUser.last_name || authUser.full_name?.split(' ').slice(1).join(' ') || '',
+            firstName: authUser.first_name || 'User',
+            lastName: authUser.last_name || '',
             role: finalRole,
-            organizationId: activeT.id,
-            organizationName: activeT.name,
-            propertyIds: loginData.accessible_tenants?.map((t: InstitutionTenant) => t.id) || [activeT.id],
-            assignedPropertyId: activeT.id,
-            permissions: isSuper ? ['*'] : (authUser.permissions || ['property:manage', 'rooms:manage', 'frontoffice:view']),
-          }
-
-          setUser(resolvedUser)
-          setActiveTenant(activeT)
-          setAccessibleTenants(loginData.accessible_tenants || [activeT])
-          localStorage.setItem('omni_auth_user', JSON.stringify(resolvedUser))
-          localStorage.setItem('omni_active_tenant_id', activeT.id)
-          localStorage.setItem('omni_active_tenant_slug', activeT.slug)
-          return
+            organizationId: activeT?.id || '',
+            organizationName: activeT?.name || '',
+            propertyIds: [],
+            permissions: authUser.permissions || [],
+          }),
         }
+
+        setUser(resolvedUser)
+        setActiveTenant(activeT)
+        setAccessibleTenants(loginData.accessible_tenants || (activeT ? [activeT] : []))
+        localStorage.setItem('omni_auth_user', JSON.stringify(resolvedUser))
+        if (activeT?.id) localStorage.setItem('omni_active_tenant_id', activeT.id)
+        if (activeT?.slug) localStorage.setItem('omni_active_tenant_slug', activeT.slug)
+        queryClient.clear()
+        return resolvedUser
       } catch (err: unknown) {
-        console.warn('Backend auth server unreachable, activating local session mode:', err)
-        
-        // Graceful offline / demo session fallback to ensure UI can be navigated even if backend is offline
-        const role: UserRole = requestedRole || 'super_admin'
-        const isSuper = role === 'super_admin'
-        const fallbackTenant: InstitutionTenant = {
-          id: '7d18388a-872b-4d2b-b42a-f658c03e9e60',
-          name: 'Grand Horizon Hospitality Group',
-          slug: tenantSlug || 'oxford-crest',
-        }
-        const nameParts = email.split('@')[0].split(/[._-]/)
-        const firstName = nameParts[0] ? nameParts[0].charAt(0).toUpperCase() + nameParts[0].slice(1) : 'Operational'
-        const lastName = nameParts[1] ? nameParts[1].charAt(0).toUpperCase() + nameParts[1].slice(1) : 'Officer'
-
-        const fallbackUser: AuthenticatedUser = {
-          id: 'usr-demo-001',
-          email,
-          firstName,
-          lastName,
-          role,
-          organizationId: fallbackTenant.id,
-          organizationName: fallbackTenant.name,
-          propertyIds: [fallbackTenant.id],
-          assignedPropertyId: fallbackTenant.id,
-          permissions: isSuper ? ['*'] : ['property:manage', 'rooms:manage', 'frontoffice:view', 'folios:manage'],
-        }
-
-        setUser(fallbackUser)
-        setActiveTenant(fallbackTenant)
-        setAccessibleTenants([fallbackTenant])
-        localStorage.setItem('omni_auth_user', JSON.stringify(fallbackUser))
-        localStorage.setItem('hms_auth_user', JSON.stringify(fallbackUser))
-        localStorage.setItem('omni_active_tenant_id', fallbackTenant.id)
-        localStorage.setItem('omni_active_tenant_slug', fallbackTenant.slug)
-        localStorage.setItem('omni_access_token', 'demo_fallback_jwt_token')
-        return
+        const errObj = err as { error?: { message?: string }; message?: string }
+        const message =
+          errObj?.error?.message ||
+          errObj?.message ||
+          'Authentication failed. Please check your credentials and server connection.'
+        setError(message)
+        throw err
       } finally {
         setIsLoading(false)
       }
     },
-    []
+    [applySessionCleared, queryClient]
+  )
+
+  // Complete Registration & Hydrate Auth Session from 201 Created response
+  const register = useCallback(
+    async (payload: RegisterPayload): Promise<RegisterResponse> => {
+      const res = await authApi.register(payload)
+
+      if (res.access) {
+        setTokens({
+          access: res.access,
+          refresh: res.refresh || '',
+        })
+        localStorage.setItem('omni_access_token', res.access)
+        localStorage.setItem('hms_access_token', res.access)
+      }
+      if (res.refresh) {
+        localStorage.setItem('omni_refresh_token', res.refresh)
+        localStorage.setItem('hms_refresh_token', res.refresh)
+      }
+
+      const activeT: InstitutionTenant | null = res.active_tenant || null
+      if (activeT) {
+        const tenantIdentifier = activeT.code || activeT.id
+        if (tenantIdentifier) {
+          localStorage.setItem('omni_active_tenant_id', tenantIdentifier)
+        }
+        if (activeT.slug || activeT.code) {
+          localStorage.setItem('omni_active_tenant_slug', activeT.slug || activeT.code || '')
+        }
+        setActiveTenant(activeT)
+        setAccessibleTenants([activeT])
+      }
+
+      if (res.user) {
+        const regUser = res.user
+        const rawRole = normalizeRole(regUser.role || 'org_admin')
+        const resolvedUser: AuthenticatedUser = {
+          id: regUser.id,
+          email: regUser.email,
+          firstName: regUser.first_name || regUser.full_name?.split(' ')[0] || 'User',
+          lastName: regUser.last_name || regUser.full_name?.split(' ').slice(1).join(' ') || '',
+          role: rawRole,
+          organizationId: regUser.organization_id || activeT?.id || '',
+          organizationName: regUser.organization_name || activeT?.name || '',
+          propertyIds: activeT?.id ? [activeT.id] : [],
+          assignedPropertyId: activeT?.id,
+          permissions: getEffectivePermissions({
+            id: regUser.id,
+            email: regUser.email,
+            firstName: regUser.first_name || 'User',
+            lastName: regUser.last_name || '',
+            role: rawRole,
+            organizationId: regUser.organization_id || '',
+            organizationName: regUser.organization_name || '',
+            propertyIds: [],
+            permissions: [],
+          }),
+        }
+        setUser(resolvedUser)
+        localStorage.setItem('omni_auth_user', JSON.stringify(resolvedUser))
+      }
+
+      queryClient.clear()
+      return res
+    },
+    [queryClient]
   )
 
   // Real Logout calling POST /api/v1/auth/logout/ to delete HttpOnly cookies
@@ -271,64 +369,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true)
     try {
       await authApi.logout()
-    } catch (e) {
-      console.warn('Logout endpoint failed or offline:', e)
+    } catch {
+      // Proceed with local session cleanup even if logout call fails
     } finally {
-      setUser(null)
-      setActiveTenant(null)
-      setAccessibleTenants([])
-      setTokens(null)
-      localStorage.removeItem('omni_auth_user')
-      localStorage.removeItem('hms_auth_user')
-      localStorage.removeItem('omni_access_token')
-      localStorage.removeItem('omni_refresh_token')
-      localStorage.removeItem('hms_access_token')
-      localStorage.removeItem('hms_refresh_token')
-      wsManager.disconnect()
+      applySessionCleared()
       setIsLoading(false)
     }
-  }, [])
+  }, [applySessionCleared])
 
-  // Switch Active Tenant
+  // Switch Active Authorized Organization / Tenant
   const switchTenant = useCallback(
     async (tenantId: string) => {
-      try {
-        const response = await authApi.switchTenant(tenantId)
-        if (response?.active_tenant) {
-          setActiveTenant(response.active_tenant)
-          localStorage.setItem('omni_active_tenant_id', response.active_tenant.id)
-          localStorage.setItem('omni_active_tenant_slug', response.active_tenant.slug)
-        }
-      } catch {
-        const matched = accessibleTenants.find((t) => t.id === tenantId || t.slug === tenantId)
-        if (matched) {
-          setActiveTenant(matched)
-          localStorage.setItem('omni_active_tenant_id', matched.id)
-          localStorage.setItem('omni_active_tenant_slug', matched.slug)
-        }
+      const authorizedMatch = accessibleTenants.find((t) => t.id === tenantId || t.slug === tenantId)
+      if (!authorizedMatch) {
+        throw new Error('Unauthorized organization selection.')
       }
+      await queryClient.cancelQueries()
+      const response = await authApi.switchTenant(authorizedMatch.id)
+      const nextTenant = response?.active_tenant || authorizedMatch
+      setActiveTenant(nextTenant)
+      localStorage.setItem('omni_active_tenant_id', nextTenant.id)
+      localStorage.setItem('omni_active_tenant_slug', nextTenant.slug)
+      queryClient.clear()
+      wsManager.disconnect()
+      wsManager.connect(tokens?.access)
     },
-    [accessibleTenants]
+    [accessibleTenants, queryClient, tokens?.access]
   )
 
-  const switchRole = useCallback((newRole: UserRole) => {
-    setUser((prev) => {
-      if (!prev) return null
-      const updated: AuthenticatedUser = {
-        ...prev,
-        role: newRole,
-      }
-      localStorage.setItem('omni_auth_user', JSON.stringify(updated))
-      return updated
-    })
+  // No-op in production client flows unless explicitly invoked by tests
+  const switchRole = useCallback((_newRole: UserRole) => {
+    // Role elevation is strictly controlled by the backend
   }, [])
 
   const hasRole = useCallback(
     (roles: UserRole | UserRole[]) => {
       if (!user) return false
-      const currentRole = (user.role || '').toLowerCase()
-      if (currentRole === 'super_admin') return true
-      const roleList = (Array.isArray(roles) ? roles : [roles]).map((r) => r.toLowerCase())
+      const currentRole = normalizeRole(user.role)
+      const roleList = (Array.isArray(roles) ? roles : [roles]).map((r) => normalizeRole(r))
       return roleList.includes(currentRole)
     },
     [user]
@@ -336,10 +414,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = useCallback(
     (permission: string) => {
-      if (!user) return false
-      const currentRole = (user.role || '').toLowerCase()
-      if (currentRole === 'super_admin' || user.permissions?.includes('*')) return true
-      return user.permissions?.includes(permission) || false
+      return evaluatePermission(user, permission)
     },
     [user]
   )
@@ -356,7 +431,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         error,
         clearError,
         login,
-        register: authApi.register,
+        register,
         logout,
         switchTenant,
         switchRole,
@@ -368,4 +443,3 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     </AuthContext.Provider>
   )
 }
-

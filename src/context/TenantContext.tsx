@@ -1,164 +1,193 @@
-import React, { createContext, useState, useEffect, useCallback } from 'react'
+import React, { createContext, useState, useEffect, useCallback, useRef } from 'react'
 import { Organization, Property } from '@/types'
 import { useQueryClient } from '@tanstack/react-query'
+import { propertiesApi } from '@/api/endpoints/properties.api'
+import { authApi } from '@/api/endpoints/auth.api'
+import { useAuth } from '@/auth/useAuth'
+import { wsManager } from '@/api/client/websocket'
 
-export const DEMO_ORGANIZATION: Organization = {
-  id: 'org-001',
-  name: 'Grand Horizon Hospitality Group',
-  code: 'GHHG',
+const EMPTY_ORGANIZATION: Organization = {
+  id: '',
+  name: '',
+  code: '',
   currency: 'USD',
-  taxIdNumber: 'TAX-US-892184',
-  createdAt: '2024-01-15',
+  taxIdNumber: '',
+  createdAt: '',
 }
 
-export const DEMO_PROPERTIES: Property[] = [
-  {
-    id: 'prop-001',
-    organizationId: 'org-001',
-    name: 'Grand Horizon Palace & Spa',
-    code: 'GHP-NY',
-    type: 'luxury_villas',
-    address: '742 Evergreen Promenade',
-    city: 'New York',
-    state: 'NY',
-    country: 'United States',
-    postalCode: '10001',
-    phone: '+1 (212) 555-0199',
-    email: 'palace@omnihospitality.com',
-    checkInTime: '15:00',
-    checkOutTime: '11:00',
-    totalRooms: 120,
-    activeRooms: 114,
-    rating: 4.9,
-    bannerImage: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80',
-    status: 'active',
-  },
-  {
-    id: 'prop-002',
-    organizationId: 'org-001',
-    name: 'Azure Bay Ocean Resort',
-    code: 'ABOR-MIA',
-    type: 'resort',
-    address: '10 Oceanfront Avenue',
-    city: 'Miami Beach',
-    state: 'FL',
-    country: 'United States',
-    postalCode: '33139',
-    phone: '+1 (305) 555-0144',
-    email: 'azurebay@omnihospitality.com',
-    checkInTime: '16:00',
-    checkOutTime: '11:00',
-    totalRooms: 180,
-    activeRooms: 175,
-    rating: 4.8,
-    bannerImage: 'https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1200&q=80',
-    status: 'active',
-  },
-  {
-    id: 'prop-003',
-    organizationId: 'org-001',
-    name: 'Alpine Crest Chalets',
-    code: 'ACC-ASP',
-    type: 'boutique',
-    address: '45 Glacier Peak Trail',
-    city: 'Aspen',
-    state: 'CO',
-    country: 'United States',
-    postalCode: '81611',
-    phone: '+1 (970) 555-0188',
-    email: 'alpinecrest@omnihospitality.com',
-    checkInTime: '15:00',
-    checkOutTime: '10:00',
-    totalRooms: 45,
-    activeRooms: 42,
-    rating: 4.95,
-    bannerImage: 'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1200&q=80',
-    status: 'active',
-  },
-]
-
-import { propertiesApi } from '@/api/endpoints/properties.api'
+const EMPTY_PROPERTY: Property = {
+  id: '',
+  organizationId: '',
+  name: '',
+  code: '',
+  type: 'hotel',
+  address: '',
+  city: '',
+  state: '',
+  country: '',
+  postalCode: '',
+  phone: '',
+  email: '',
+  checkInTime: '15:00',
+  checkOutTime: '11:00',
+  totalRooms: 0,
+  activeRooms: 0,
+  rating: 0,
+  bannerImage: '',
+  status: 'active',
+}
 
 export interface TenantContextType {
   activeOrg: Organization
   activeProperty: Property
   propertiesList: Property[]
+  isLoadingProperties: boolean
   setActivePropertyById: (propertyId: string) => void
+  refreshProperties: () => Promise<void>
 }
 
 export const TenantContext = createContext<TenantContextType | undefined>(undefined)
 
 export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const queryClient = useQueryClient()
-  const [activeOrg] = useState<Organization>(DEMO_ORGANIZATION)
-  const [propertiesList, setPropertiesList] = useState<Property[]>(DEMO_PROPERTIES)
+  const { user, activeTenant, isAuthenticated, tokens } = useAuth()
+  const [activeOrg, setActiveOrg] = useState<Organization>(EMPTY_ORGANIZATION)
+  const [propertiesList, setPropertiesList] = useState<Property[]>([])
+  const [activeProperty, setActiveProperty] = useState<Property>(EMPTY_PROPERTY)
+  const [isLoadingProperties, setIsLoadingProperties] = useState(false)
+  const requestSeqRef = useRef(0)
 
-  const [activeProperty, setActiveProperty] = useState<Property>(() => {
-    const savedPropId = localStorage.getItem('hms_active_property_id')
-    const match = DEMO_PROPERTIES.find((p) => p.id === savedPropId)
-    return match || DEMO_PROPERTIES[0]
-  })
+  const loadAuthorizedProperties = useCallback(async () => {
+    if (!isAuthenticated || !user) {
+      setActiveOrg(EMPTY_ORGANIZATION)
+      setPropertiesList([])
+      setActiveProperty(EMPTY_PROPERTY)
+      return
+    }
 
-  // Synchronize live properties from backend
-  useEffect(() => {
-    propertiesApi
-      .getProperties()
-      .then((props) => {
-        const rawList = Array.isArray(props) ? props : ((props as any)?.data || (props as any)?.results || [])
-        if (Array.isArray(rawList) && rawList.length > 0) {
-          const mapped: Property[] = rawList.map((p: any) => ({
+    const seq = ++requestSeqRef.current
+    setIsLoadingProperties(true)
+
+    try {
+      const props = await propertiesApi.getProperties()
+      if (seq !== requestSeqRef.current) {
+        // Stale response from an obsolete session/tenant — discard
+        return
+      }
+
+      const rawList = Array.isArray(props) ? props : ((props as any)?.data || (props as any)?.results || [])
+      const mapped: Property[] = Array.isArray(rawList)
+        ? rawList.map((p: any) => ({
             id: p.id,
-            organizationId: p.organization || 'org-001',
+            organizationId: p.organization || activeTenant?.id || user.organizationId || '',
             name: p.name,
             code: p.code,
             type: (p.property_type || 'HOTEL').toLowerCase() as any,
-            address: p.address || '742 Evergreen Promenade',
-            city: p.city || 'New York',
-            state: p.state || 'NY',
-            country: p.country || 'United States',
-            postalCode: p.postal_code || '10001',
-            phone: p.contact_phone || '+1 (212) 555-0199',
-            email: p.contact_email || 'palace@omnihospitality.com',
+            address: p.address || '',
+            city: p.city || '',
+            state: p.state || '',
+            country: p.country || '',
+            postalCode: p.postal_code || '',
+            phone: p.contact_phone || '',
+            email: p.contact_email || '',
             checkInTime: p.check_in_time || '15:00',
             checkOutTime: p.check_out_time || '11:00',
-            totalRooms: 120,
-            activeRooms: 114,
-            rating: 4.9,
-            bannerImage:
-              'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80',
-            status: 'active',
+            totalRooms: p.total_rooms ?? p.totalRooms ?? 0,
+            activeRooms: p.active_rooms ?? p.activeRooms ?? 0,
+            rating: p.rating ?? 0,
+            bannerImage: p.banner_image || p.bannerImage || '',
+            status: (p.status || 'active') as any,
           }))
-          setPropertiesList(mapped)
-          const savedPropId = localStorage.getItem('hms_active_property_id')
-          const found = mapped.find((p) => p.id === savedPropId || p.code?.toLowerCase() === savedPropId?.toLowerCase())
-          if (found) {
-            setActiveProperty(found)
-          } else if (mapped[0]) {
-            setActiveProperty(mapped[0])
-          }
-        }
+        : []
+
+      setPropertiesList(mapped)
+
+      const savedPropId =
+        localStorage.getItem('omni_active_property_id') || localStorage.getItem('hms_active_property_id')
+      const authorizedMatch = mapped.find(
+        (p) => p.id === savedPropId || p.code?.toLowerCase() === savedPropId?.toLowerCase()
+      )
+      const nextProperty = authorizedMatch || mapped[0] || EMPTY_PROPERTY
+      setActiveProperty(nextProperty)
+
+      setActiveOrg({
+        id: activeTenant?.id || user.organizationId || nextProperty.organizationId || '',
+        name: activeTenant?.name || user.organizationName || rawList[0]?.organization_name || '',
+        code: activeTenant?.slug || activeTenant?.code || '',
+        currency: 'USD',
+        createdAt: '',
       })
-      .catch((err) => {
-        console.warn('Backend properties endpoint unreachable or offline, using demo properties catalog:', err)
-      })
+    } catch {
+      if (seq !== requestSeqRef.current) return
+      setPropertiesList([])
+      setActiveProperty(EMPTY_PROPERTY)
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setIsLoadingProperties(false)
+      }
+    }
+  }, [isAuthenticated, user, activeTenant])
+
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) {
+        void loadAuthorizedProperties()
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [loadAuthorizedProperties])
+
+  useEffect(() => {
+    const handleSessionCleared = () => {
+      requestSeqRef.current++
+      setActiveOrg(EMPTY_ORGANIZATION)
+      setPropertiesList([])
+      setActiveProperty(EMPTY_PROPERTY)
+    }
+    window.addEventListener('omni_session_cleared', handleSessionCleared)
+    return () => window.removeEventListener('omni_session_cleared', handleSessionCleared)
   }, [])
 
   useEffect(() => {
-    localStorage.setItem('hms_active_org_id', activeOrg.id)
-    localStorage.setItem('hms_active_property_id', activeProperty.id)
-  }, [activeOrg, activeProperty])
+    if (activeOrg.id) {
+      localStorage.setItem('hms_active_org_id', activeOrg.id)
+    } else {
+      localStorage.removeItem('hms_active_org_id')
+    }
+    if (activeProperty.id) {
+      localStorage.setItem('omni_active_property_id', activeProperty.id)
+      localStorage.setItem('hms_active_property_id', activeProperty.id)
+    } else {
+      localStorage.removeItem('omni_active_property_id')
+      localStorage.removeItem('hms_active_property_id')
+    }
+  }, [activeOrg.id, activeProperty.id])
 
   const setActivePropertyById = useCallback(
     (propertyId: string) => {
+      // Strictly validate against authorized propertiesList
       const match = propertiesList.find((p) => p.id === propertyId)
-      if (match) {
-        setActiveProperty(match)
-        localStorage.setItem('hms_active_property_id', match.id)
-        // Invalidate all active queries to ensure stale data from previous property is purged
-        queryClient.invalidateQueries()
+      if (!match) {
+        return
       }
+
+      void queryClient.cancelQueries()
+      setActiveProperty(match)
+      localStorage.setItem('omni_active_property_id', match.id)
+      localStorage.setItem('hms_active_property_id', match.id)
+      void authApi.switchProperty(match.id).catch(() => {})
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
+      queryClient.invalidateQueries()
+
+      // Reconnect WebSockets for the newly selected property
+      wsManager.disconnect()
+      wsManager.connect(tokens?.access)
+      window.dispatchEvent(new CustomEvent('omni_property_changed', { detail: match.id }))
     },
-    [propertiesList, queryClient]
+    [propertiesList, queryClient, tokens?.access]
   )
 
   return (
@@ -167,7 +196,9 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeOrg,
         activeProperty,
         propertiesList,
+        isLoadingProperties,
         setActivePropertyById,
+        refreshProperties: loadAuthorizedProperties,
       }}
     >
       {children}

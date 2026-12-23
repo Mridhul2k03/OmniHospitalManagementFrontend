@@ -23,7 +23,10 @@ export const propertiesApi = {
 
   // Create a new building
   createBuilding: async (data: { name: string; code?: string; property?: string }): Promise<Building> => {
-    const response = await apiClient.post<Building>('/buildings/', data)
+    const body: Record<string, unknown> = { name: data.name }
+    if (data.code?.trim()) body.code = data.code.trim()
+    if (data.property?.trim()) body.property = data.property.trim()
+    const response = await apiClient.post<Building>('/buildings/', body)
     return response.data
   },
 
@@ -58,7 +61,12 @@ export const propertiesApi = {
 
   // Create a new floor level
   createFloor: async (data: { floor_number: number; name: string; building?: string }): Promise<Floor> => {
-    const response = await apiClient.post<any>('/floors/', data)
+    const body: Record<string, unknown> = {
+      floor_number: data.floor_number,
+      name: data.name,
+    }
+    if (data.building?.trim()) body.building = data.building.trim()
+    const response = await apiClient.post<any>('/floors/', body)
     const f = response.data
     const num = f.floor_number ?? f.number ?? f.floorNumber ?? data.floor_number
     return {
@@ -89,6 +97,26 @@ export const propertiesApi = {
   // Delete floor
   deleteFloor: async (floorId: string): Promise<void> => {
     await apiClient.delete(`/floors/${floorId}/`)
+  },
+
+  // Create a new property under the active client organization
+  createProperty: async (data: {
+    name: string
+    code: string
+    property_type?: string
+    address: string
+    city: string
+    state: string
+    country?: string
+    postal_code: string
+    contact_email: string
+    contact_phone: string
+    currency?: string
+    check_in_time?: string
+    check_out_time?: string
+  }): Promise<Property> => {
+    const response = await apiClient.post<Property>('/properties/', data)
+    return response.data
   },
 
   // Update property settings and operational parameters

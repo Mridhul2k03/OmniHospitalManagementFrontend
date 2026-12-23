@@ -1,4 +1,5 @@
 import { apiClient } from '@/api/client/axios'
+import { formatDateYYYYMMDD } from '@/api/endpoints/availability.api'
 import { Reservation, ReservationStatus } from '@/types'
 
 export interface ReservationFilterParams {
@@ -25,17 +26,62 @@ export interface CheckOutPayload {
 }
 
 export interface WalkInBookingPayload {
+  propertyId?: string
+  guest: {
+    firstName: string
+    lastName: string
+    email?: string
+    phone?: string
+  }
+  roomId?: string
+  roomTypeId?: string
+  checkInDate: string // YYYY-MM-DD
+  checkOutDate: string // YYYY-MM-DD
+  checkInTime?: string // HH:mm
+  checkOutTime?: string // HH:mm
+  roomNumber?: string
+  channel?: 'direct' | 'ota' | 'corporate' | 'walk_in' | string
+  totalAdults?: number
+  total_adults?: number
+  total_children?: number
+  special_requests?: string
+  totalAmount?: number
+  autoCheckIn?: boolean
+  idempotency_key?: string
+}
+
+export interface WalkInCreatePayload {
+  propertyId: string
   guest: {
     firstName: string
     lastName: string
     email: string
     phone: string
   }
-  roomId: string
-  checkInDate: string // YYYY-MM-DD
-  checkOutDate: string // YYYY-MM-DD
-  channel: 'walk_in' | 'direct'
-  autoCheckIn?: boolean
+  roomId?: string
+  roomTypeId?: string
+  checkInDate: string
+  checkOutDate: string
+  checkInTime?: string
+  checkOutTime?: string
+  totalAdults?: number
+  channel: 'walk_in'
+  autoCheckIn: boolean
+  idempotency_key: string
+}
+
+export interface ModifyReservationPayload {
+  check_in_date?: string
+  check_out_date?: string
+  check_in_time?: string
+  check_out_time?: string
+  room_type_id?: string
+  room_id?: string | null
+  total_adults?: number
+  total_children?: number
+  source?: string
+  channel?: string
+  special_requests?: string
 }
 
 export interface DigitalCheckInPayload {
@@ -44,43 +90,47 @@ export interface DigitalCheckInPayload {
   lastName?: string
   idType?: string
   idNumber?: string
+  idDocumentBase64?: string
+  idDocumentName?: string
   signatureBase64: string
   estimatedArrivalTime?: string
 }
 
 const normalizeReservation = (r: any): Reservation => {
   const guest = r.guest && typeof r.guest === 'object' && r.guest.firstName ? r.guest : {
-    id: r.guest?.id || r.guest || 'g-001',
+    id: r.guest?.id || r.guest || '',
     firstName: r.guest?.first_name || (r.guest_name ? r.guest_name.split(' ')[0] : 'Guest'),
     lastName: r.guest?.last_name || (r.guest_name ? r.guest_name.split(' ').slice(1).join(' ') : ''),
-    email: r.guest?.email || 'guest@example.com',
-    phone: r.guest?.phone_number || r.guest?.phone || '+1 555-0100',
+    email: r.guest?.email || '',
+    phone: r.guest?.phone_number || r.guest?.phone || '',
     idType: (r.guest?.id_document_type?.toLowerCase() || 'passport') as any,
-    idNumber: r.guest?.id_document_number || 'PA-99120',
-    country: r.guest?.nationality || 'United States',
-    vipStatus: (r.guest?.vip_tier?.toLowerCase() || 'gold') as any,
-    totalStays: 4,
-    totalSpend: 3200,
+    idNumber: r.guest?.id_document_number || '',
+    country: r.guest?.nationality || '',
+    vipStatus: (r.guest?.vip_tier?.toLowerCase() || 'standard') as any,
+    totalStays: r.guest?.total_stays ?? 0,
+    totalSpend: r.guest?.total_spend ?? 0,
   }
 
   const firstRoom = Array.isArray(r.reservation_rooms) && r.reservation_rooms.length > 0 ? r.reservation_rooms[0] : null
   const roomNumber = r.roomNumber || r.room_number || firstRoom?.room_number || ''
-  const roomTypeName = r.roomTypeName || r.room_type_name || firstRoom?.room_type_name || 'Standard Deluxe'
-  const roomTypeId = r.roomTypeId || r.room_type || firstRoom?.room_type || 'rt-001'
+  const roomTypeName = r.roomTypeName || r.room_type_name || firstRoom?.room_type_name || ''
+  const roomTypeId = r.roomTypeId || r.room_type || firstRoom?.room_type || ''
 
   return {
-    id: r.id || `res-${Date.now()}`,
-    code: r.code || r.confirmation_code || `RES-${r.id?.substring(0, 4) || '9000'}`,
-    propertyId: r.propertyId || r.property || 'prop-001',
-    propertyName: r.propertyName || r.property_name || 'Grand Horizon Palace & Spa',
+    id: r.id || '',
+    code: r.code || r.confirmation_code || '',
+    propertyId: r.propertyId || r.property || '',
+    propertyName: r.propertyName || r.property_name || '',
     guest,
     roomTypeId,
     roomTypeName,
     roomId: r.roomId || firstRoom?.allocated_room,
     roomNumber,
-    checkInDate: r.checkInDate || r.check_in_date || '2026-09-21',
-    checkOutDate: r.checkOutDate || r.check_out_date || '2026-09-24',
-    nightsCount: r.nightsCount || r.total_nights || 3,
+    checkInDate: r.checkInDate || r.check_in_date || '',
+    checkOutDate: r.checkOutDate || r.check_out_date || '',
+    checkInTime: (r.checkInTime || r.check_in_time || '').slice(0, 5),
+    checkOutTime: (r.checkOutTime || r.check_out_time || '').slice(0, 5),
+    nightsCount: r.nightsCount || r.total_nights || 0,
     adultsCount: r.adultsCount || r.total_adults || 1,
     childrenCount: r.childrenCount || r.total_children || 0,
     status: (r.status || 'confirmed').toLowerCase() as ReservationStatus,
@@ -88,7 +138,8 @@ const normalizeReservation = (r: any): Reservation => {
     paidAmount: Number(r.paidAmount || r.paid_amount || 0),
     balanceAmount: Math.max(0, Number(r.totalAmount || r.total_amount || 0) - Number(r.paidAmount || r.paid_amount || 0)),
     channel: r.channel || (r.source || 'direct').toLowerCase(),
-    createdDate: r.createdDate || r.created_at || '2026-09-18',
+    createdDate: r.createdDate || r.created_at || '',
+    specialRequests: r.specialRequests || r.special_requests || '',
   }
 }
 
@@ -128,8 +179,19 @@ export const reservationsApi = {
   },
 
   // Walk-in booking creation (Bridges FrontDeskHub & ReservationsHub buttons)
-  createWalkInBooking: async (payload: WalkInBookingPayload): Promise<Reservation> => {
-    const response = await apiClient.post<any>('/reservations/', payload)
+  createWalkInBooking: async (payload: WalkInBookingPayload | WalkInCreatePayload): Promise<Reservation> => {
+    const cleanPayload: Record<string, unknown> = {
+      ...payload,
+      checkInDate: formatDateYYYYMMDD(payload.checkInDate),
+      checkOutDate: formatDateYYYYMMDD(payload.checkOutDate),
+    }
+    if (!cleanPayload.roomId) delete cleanPayload.roomId
+    if (!cleanPayload.roomTypeId) delete cleanPayload.roomTypeId
+    if (!cleanPayload.propertyId) delete cleanPayload.propertyId
+    if (!cleanPayload.checkInTime) delete cleanPayload.checkInTime
+    if (!cleanPayload.checkOutTime) delete cleanPayload.checkOutTime
+
+    const response = await apiClient.post<any>('/reservations/', cleanPayload)
     return normalizeReservation((response.data as any)?.reservation || response.data)
   },
 
@@ -173,21 +235,40 @@ export const reservationsApi = {
       phone?: string
       idType?: string
       idNumber?: string
+      idDocumentBase64?: string
+      idDocumentName?: string
+      emergencyContact?: {
+        name?: string
+        phone?: string
+      }
       estimatedArrivalTime?: string
       signatureBase64: string
     }
-  ): Promise<{ status: string; message: string; qrCode: string }> => {
+  ): Promise<{
+    status: string
+    message: string
+    qrCode: string
+    roomNumber?: string
+    data?: { stay_id?: string; room_number?: string; guest_name?: string }
+  }> => {
     if (typeof codeOrPayload === 'string') {
-      const response = await apiClient.post<{ status: string; message: string; qrCode: string }>(
-        `/reservations/${codeOrPayload}/digital-checkin/`,
-        guestData
-      )
+      const cleanCode = encodeURIComponent(codeOrPayload.trim())
+      const response = await apiClient.post<{
+        status: string
+        message: string
+        qrCode: string
+        roomNumber?: string
+        data?: { stay_id?: string; room_number?: string; guest_name?: string }
+      }>(`/reservations/${cleanCode}/digital-checkin/`, guestData)
       return response.data
     } else {
-      const response = await apiClient.post<{ status: string; message: string; qrCode: string }>(
-        '/reservations/digital-check-in/',
-        codeOrPayload
-      )
+      const response = await apiClient.post<{
+        status: string
+        message: string
+        qrCode: string
+        roomNumber?: string
+        data?: { stay_id?: string; room_number?: string; guest_name?: string }
+      }>('/reservations/digital-check-in/', codeOrPayload)
       return response.data
     }
   },
@@ -196,5 +277,52 @@ export const reservationsApi = {
   cancelReservation: async (id: string, reason?: string): Promise<{ success: boolean; message: string; status: string }> => {
     const response = await apiClient.post<any>(`/reservations/${id}/cancel/`, { reason })
     return response.data
+  },
+
+  // Modify existing reservation dates, times, room assignment, guests, or notes
+  modifyReservation: async (
+    id: string,
+    payload: ModifyReservationPayload
+  ): Promise<Reservation> => {
+    const response = await apiClient.post<any>(`/reservations/${id}/modify/`, payload)
+    return normalizeReservation((response.data as any)?.reservation || response.data)
+  },
+
+  // Live availability search (normalized Room[] view for legacy callers)
+  searchAvailability: async (params: {
+    check_in: string
+    check_out: string
+    property_id?: string
+    adults?: number
+    children?: number
+    room_type_id?: string
+  }): Promise<any[]> => {
+    const queryParams: Record<string, string | number> = {
+      check_in: formatDateYYYYMMDD(params.check_in),
+      check_out: formatDateYYYYMMDD(params.check_out),
+      adults: Math.max(1, params.adults ?? 1),
+    }
+    if (params.property_id) queryParams.property_id = params.property_id
+    if (params.room_type_id) queryParams.room_type_id = params.room_type_id
+
+    const response = await apiClient.get<any>('/availability/search/', { params: queryParams })
+    const rawList = Array.isArray(response.data)
+      ? response.data
+      : (response.data?.available_rooms || response.data?.data || response.data?.results || [])
+
+    return rawList.map((r: any) => ({
+      ...r,
+      id: r.id || r.room_id,
+      roomNumber: r.roomNumber || r.room_number || '',
+      roomTypeId: r.roomTypeId || r.room_type_id || '',
+      roomTypeName: r.roomTypeName || r.room_type_name || '',
+      currentRate: Number(r.currentRate ?? r.nightly_rate ?? 0),
+    }))
+  },
+
+  // Active front-office stays
+  getStays: async (): Promise<any[]> => {
+    const response = await apiClient.get<any>('/frontoffice/stays/')
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
   },
 }

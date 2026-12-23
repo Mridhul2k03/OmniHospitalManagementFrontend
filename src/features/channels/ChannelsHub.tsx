@@ -4,10 +4,9 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Modal } from '@/components/ui/modal'
-import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/toast'
-import { OTAChannelConnection } from '@/types'
-import { channelsApi, operationsApi } from '@/api/endpoints'
+import { OTAChannelConnection, RoomType } from '@/types'
+import { channelsApi, operationsApi, roomsApi } from '@/api/endpoints'
 import { Globe2, RefreshCw, ArrowRightLeft, Plus } from 'lucide-react'
 
 interface ChannelMappingItem {
@@ -20,34 +19,30 @@ interface ChannelMappingItem {
   status: string
 }
 
-const DEFAULT_MAPPINGS: ChannelMappingItem[] = [
-  { id: 'm-1', channelId: 'ch-1', pmsRoomTypeId: 'rt-001', pmsRoomTypeName: 'Penthouse Royal Suite', otaRoomCode: 'PENT-ROYAL', rateMultiplier: 1.10, status: 'synced' },
-  { id: 'm-2', channelId: 'ch-1', pmsRoomTypeId: 'rt-002', pmsRoomTypeName: 'Executive Oceanfront King', otaRoomCode: 'EXEC-OCEAN-K', rateMultiplier: 1.05, status: 'synced' },
-  { id: 'm-3', channelId: 'ch-1', pmsRoomTypeId: 'rt-003', pmsRoomTypeName: 'Premier Jacuzzi Suite', otaRoomCode: 'PREM-JACUZZI', rateMultiplier: 1.05, status: 'synced' },
-]
-
 export const ChannelsHub: React.FC = () => {
   const { success, error } = useToast()
   const [channels, setChannels] = useState<OTAChannelConnection[]>([])
+  const [roomTypes, setRoomTypes] = useState<RoomType[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isSyncing, setIsSyncing] = useState(false)
 
   // Mappings Modal State
   const [selectedChannel, setSelectedChannel] = useState<OTAChannelConnection | null>(null)
-  const [mappings, setMappings] = useState<ChannelMappingItem[]>(DEFAULT_MAPPINGS)
+  const [mappings, setMappings] = useState<ChannelMappingItem[]>([])
   const [isLoadingMappings, setIsLoadingMappings] = useState(false)
-  const [newPmsRoomTypeName, setNewPmsRoomTypeName] = useState('Standard Deluxe')
-  const [newOtaRoomCode, setNewOtaRoomCode] = useState('STD-DLX')
-  const [newRateMultiplier, setNewRateMultiplier] = useState('1.05')
+  const [selectedRoomTypeId, setSelectedRoomTypeId] = useState('')
+  const [newOtaRoomCode, setNewOtaRoomCode] = useState('')
+  const [newRateMultiplier, setNewRateMultiplier] = useState('1.00')
   const [isSavingMapping, setIsSavingMapping] = useState(false)
 
   useEffect(() => {
     let mounted = true
-    setIsLoading(true)
-    channelsApi
-      .getChannels()
-      .then((data) => {
-        if (mounted) setChannels(data)
+    Promise.all([channelsApi.getChannels(), roomsApi.getRoomTypes().catch(() => [])])
+      .then(([data, rts]) => {
+        if (!mounted) return
+        setChannels(data)
+        setRoomTypes(rts)
+        if (rts.length > 0) setSelectedRoomTypeId(rts[0].id)
       })
       .catch((err) => {
         console.warn('Failed to load OTA channels:', err)
@@ -65,13 +60,9 @@ export const ChannelsHub: React.FC = () => {
     setIsLoadingMappings(true)
     try {
       const data = await operationsApi.getChannelMappings(ch.id)
-      if (Array.isArray(data) && data.length > 0) {
-        setMappings(data)
-      } else {
-        setMappings(DEFAULT_MAPPINGS)
-      }
+      setMappings(Array.isArray(data) ? data : [])
     } catch {
-      setMappings(DEFAULT_MAPPINGS)
+      setMappings([])
     } finally {
       setIsLoadingMappings(false)
     }
@@ -79,40 +70,27 @@ export const ChannelsHub: React.FC = () => {
 
   const handleSaveMapping = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedChannel) return
+    if (!selectedChannel || !selectedRoomTypeId) return
+    const targetRoomType = roomTypes.find((rt) => rt.id === selectedRoomTypeId)
     setIsSavingMapping(true)
     try {
       const payload = {
-        pmsRoomTypeId: `rt-${Date.now()}`,
+        pmsRoomTypeId: selectedRoomTypeId,
         otaRoomCode: newOtaRoomCode.toUpperCase(),
         rateMultiplier: parseFloat(newRateMultiplier) || 1.0,
       }
       await operationsApi.saveChannelMapping(selectedChannel.id, payload)
-      const newItem: ChannelMappingItem = {
-        id: `map-${Date.now()}`,
-        channelId: selectedChannel.id,
-        pmsRoomTypeId: payload.pmsRoomTypeId,
-        pmsRoomTypeName: newPmsRoomTypeName,
-        otaRoomCode: payload.otaRoomCode,
-        rateMultiplier: payload.rateMultiplier,
-        status: 'synced',
+      const reloaded = await operationsApi.getChannelMappings(selectedChannel.id).catch(() => [])
+      if (Array.isArray(reloaded) && reloaded.length > 0) {
+        setMappings(reloaded)
       }
-      setMappings((prev) => [...prev, newItem])
-      success('Channel Mapping Saved', `${newPmsRoomTypeName} mapped to ${selectedChannel.channelName} code ${payload.otaRoomCode}.`)
+      success(
+        'Channel Mapping Saved',
+        `${targetRoomType?.name || 'Room Category'} mapped to ${selectedChannel.channelName} code ${payload.otaRoomCode}.`
+      )
       setNewOtaRoomCode('')
     } catch {
-      const newItem: ChannelMappingItem = {
-        id: `map-${Date.now()}`,
-        channelId: selectedChannel.id,
-        pmsRoomTypeId: `rt-${Date.now()}`,
-        pmsRoomTypeName: newPmsRoomTypeName,
-        otaRoomCode: newOtaRoomCode.toUpperCase(),
-        rateMultiplier: parseFloat(newRateMultiplier) || 1.0,
-        status: 'synced',
-      }
-      setMappings((prev) => [...prev, newItem])
-      success('Channel Mapping Saved', `${newPmsRoomTypeName} mapped to ${selectedChannel.channelName} code ${newOtaRoomCode}.`)
-      setNewOtaRoomCode('')
+      error('Mapping Save Failed', 'Unable to save channel mapping on backend.')
     } finally {
       setIsSavingMapping(false)
     }
@@ -126,7 +104,7 @@ export const ChannelsHub: React.FC = () => {
         setChannels(res.channels)
       }
       success('Two-Way Channel Sync Completed', 'Inventory availability and rate parity pushed to all connected OTAs.')
-    } catch (err) {
+    } catch {
       error('Sync Failed', 'Unable to synchronize OTA channels.')
     } finally {
       setIsSyncing(false)
@@ -227,16 +205,24 @@ export const ChannelsHub: React.FC = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {mappings.map((m) => (
-                  <TableRow key={m.id}>
-                    <TableCell className="font-bold text-foreground">{m.pmsRoomTypeName}</TableCell>
-                    <TableCell className="font-mono text-primary font-semibold">{m.otaRoomCode}</TableCell>
-                    <TableCell className="font-mono">{m.rateMultiplier}x ({((m.rateMultiplier - 1) * 100).toFixed(0)}% OTA Premium)</TableCell>
-                    <TableCell>
-                      <Badge variant="success">Synced</Badge>
+                {mappings.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={4} className="text-center py-6 text-muted-foreground">
+                      {isLoadingMappings ? 'Loading channel mappings...' : 'No room mappings configured for this channel.'}
                     </TableCell>
                   </TableRow>
-                ))}
+                ) : (
+                  mappings.map((m) => (
+                    <TableRow key={m.id}>
+                      <TableCell className="font-bold text-foreground">{m.pmsRoomTypeName}</TableCell>
+                      <TableCell className="font-mono text-primary font-semibold">{m.otaRoomCode}</TableCell>
+                      <TableCell className="font-mono">{m.rateMultiplier}x ({((m.rateMultiplier - 1) * 100).toFixed(0)}% OTA Premium)</TableCell>
+                      <TableCell>
+                        <Badge variant="success">Synced</Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
               </TableBody>
             </Table>
 
@@ -245,13 +231,22 @@ export const ChannelsHub: React.FC = () => {
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold mb-1 text-[11px]">PMS Category</label>
-                  <input
-                    type="text"
+                  <select
                     required
-                    value={newPmsRoomTypeName}
-                    onChange={(e) => setNewPmsRoomTypeName(e.target.value)}
+                    value={selectedRoomTypeId}
+                    onChange={(e) => setSelectedRoomTypeId(e.target.value)}
                     className="w-full rounded-lg border border-border bg-background p-1.5 text-xs text-foreground focus:ring-2 focus:ring-primary focus:outline-none"
-                  />
+                  >
+                    {roomTypes.length === 0 ? (
+                      <option value="">No PMS room categories</option>
+                    ) : (
+                      roomTypes.map((rt) => (
+                        <option key={rt.id} value={rt.id}>
+                          {rt.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
                 </div>
                 <div>
                   <label className="block font-semibold mb-1 text-[11px]">OTA Code</label>

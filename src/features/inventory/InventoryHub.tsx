@@ -7,9 +7,10 @@ import { useToast } from '@/components/ui/toast'
 import { InventoryStockItem } from '@/types'
 import { inventoryApi } from '@/api/endpoints'
 import { operationsApi } from '@/api/endpoints/operations.api'
+import { useTenant } from '@/context/useTenant'
 import { Modal } from '@/components/ui/modal'
 import { Input } from '@/components/ui/input'
-import { Plus, PackagePlus, ArrowUpCircle, ArrowDownCircle, FileText, ShoppingBag, RefreshCw, CheckCircle2, Clock, Truck } from 'lucide-react'
+import { Plus, PackagePlus, FileText, RefreshCw } from 'lucide-react'
 
 interface PurchaseOrderRecord {
   id: string
@@ -22,56 +23,14 @@ interface PurchaseOrderRecord {
   totalCost: number
 }
 
-const DEFAULT_POS: PurchaseOrderRecord[] = [
-  {
-    id: 'po-101',
-    poNumber: 'PO-2026-0891',
-    itemName: 'Egyptian Cotton Bath Linens (King)',
-    quantity: 120,
-    status: 'Delivered',
-    supplierName: 'Grand Hotelier Textiles Ltd',
-    createdAt: '2026-09-20',
-    totalCost: 3840,
-  },
-  {
-    id: 'po-102',
-    poNumber: 'PO-2026-0892',
-    itemName: 'Artisan Espresso Roasted Beans (5kg bags)',
-    quantity: 40,
-    status: 'In Transit',
-    supplierName: 'Blue Ridge Roasters',
-    createdAt: '2026-09-22',
-    totalCost: 1480,
-  },
-  {
-    id: 'po-103',
-    poNumber: 'PO-2026-0893',
-    itemName: 'Organic Bergamot & Amber Shampoo 250ml',
-    quantity: 350,
-    status: 'Approved',
-    supplierName: 'Aura Luxury Botanicals',
-    createdAt: '2026-09-23',
-    totalCost: 2100,
-  },
-  {
-    id: 'po-104',
-    poNumber: 'PO-2026-0894',
-    itemName: 'Stainless Keycard RFID Transponders',
-    quantity: 500,
-    status: 'Pending',
-    supplierName: 'VingCard Assa Abloy',
-    createdAt: '2026-09-24',
-    totalCost: 1250,
-  },
-]
-
 export const InventoryHub: React.FC = () => {
+  const { activeProperty } = useTenant()
   const { success, error } = useToast()
   const [items, setItems] = useState<InventoryStockItem[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isAddOpen, setIsAddOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'stock' | 'pos'>('stock')
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderRecord[]>(DEFAULT_POS)
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderRecord[]>([])
   const [isLoadingPOs, setIsLoadingPOs] = useState(false)
 
   // New item form
@@ -115,8 +74,16 @@ export const InventoryHub: React.FC = () => {
   }
 
   useEffect(() => {
-    loadStock()
-    loadPurchaseOrders()
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) {
+        loadStock()
+        loadPurchaseOrders()
+      }
+    })
+    return () => {
+      active = false
+    }
   }, [])
 
   const handleCreateStockItem = async (e: React.FormEvent) => {
@@ -124,7 +91,7 @@ export const InventoryHub: React.FC = () => {
     const stockNum = parseInt(currentStock) || 0
     const reorderNum = parseInt(reorderPoint) || 0
     const payload: Partial<InventoryStockItem> = {
-      propertyId: 'prop-001',
+      propertyId: activeProperty.id || '',
       name,
       category,
       unit,
@@ -425,10 +392,10 @@ export const InventoryHub: React.FC = () => {
                         ${po.totalCost?.toLocaleString() || '0'}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">{po.createdAt}</TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="text-right space-x-2">
                         <Badge
                           variant={
-                            po.status === 'Delivered'
+                            po.status === 'Delivered' || po.status === 'received'
                               ? 'success'
                               : po.status === 'In Transit'
                               ? 'secondary'
@@ -439,6 +406,25 @@ export const InventoryHub: React.FC = () => {
                         >
                           {po.status}
                         </Badge>
+                        {po.status !== 'Delivered' && po.status !== 'received' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 text-[11px]"
+                            onClick={async () => {
+                              try {
+                                await operationsApi.receivePurchaseOrder(po.id)
+                                loadStock()
+                                loadPurchaseOrders()
+                                success('Purchase Order Received', `${po.poNumber} inventory added to stock.`)
+                              } catch {
+                                error('Receive Failed', 'Could not mark PO received on backend.')
+                              }
+                            }}
+                          >
+                            Receive
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))

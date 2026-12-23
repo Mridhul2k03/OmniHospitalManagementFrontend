@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useSubscription, SUBSCRIPTION_PLANS } from '@/context/SubscriptionContext'
 import { SubscriptionTier } from '@/types'
-import { Check, Sparkles, Lock, ArrowRight, ShieldCheck, Zap } from 'lucide-react'
+import { Check, Lock, ArrowRight, ShieldCheck } from 'lucide-react'
 
 export const SubscriptionUpgradeModal: React.FC = () => {
   const {
@@ -13,6 +13,8 @@ export const SubscriptionUpgradeModal: React.FC = () => {
     closeUpgradeModal,
     upgradeModalContext,
     upgradePlan,
+    canManageSubscription,
+    isUpdatingPlan,
   } = useSubscription()
 
   if (!isUpgradeModalOpen) return null
@@ -109,9 +111,16 @@ export const SubscriptionUpgradeModal: React.FC = () => {
                     <Button
                       variant={meetsRequirement ? 'default' : 'secondary'}
                       className="w-full text-xs gap-1.5 shadow-xs"
+                      disabled={!canManageSubscription || isUpdatingPlan}
                       onClick={() => upgradePlan(tierKey)}
                     >
-                      <span>Switch to {plan.name}</span>
+                      <span>
+                        {canManageSubscription
+                          ? isUpdatingPlan
+                            ? 'Updating Plan...'
+                            : `Switch to ${plan.name}`
+                          : 'Admin Approval Required'}
+                      </span>
                       <ArrowRight className="h-3 w-3" />
                     </Button>
                   )}

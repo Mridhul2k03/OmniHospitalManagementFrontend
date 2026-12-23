@@ -1,5 +1,6 @@
 import { apiClient } from '@/api/client/axios'
 import { Folio, FolioCharge, FolioPayment } from '@/types'
+import { toCents, fromCents, sumCents, subtractMoney, createIdempotencyKey } from '@/utils/money'
 
 export interface PostChargePayload {
   department: 'room' | 'restaurant' | 'bar' | 'spa' | 'laundry' | 'transport' | 'banquet' | 'minibar'
@@ -44,9 +45,32 @@ const normalizeFolio = (f: any): Folio => {
     status: (p.status || 'settled').toLowerCase() === 'paid' ? 'settled' : (p.status || 'settled').toLowerCase(),
   }))
 
-  const totalCharges = Number(f.total_charges || f.totalAmount || 0)
-  const totalPaid = Number(f.total_payments || f.totalPaid || 0)
-  const balanceDue = Number(f.balance !== undefined ? f.balance : (f.balanceDue !== undefined ? f.balanceDue : totalCharges - totalPaid))
+  const activeCharges = charges.filter((c) => !c.isVoided)
+  const chargesCents = sumCents(activeCharges.map((c) => c.totalAmount))
+  const paymentsCents = sumCents(payments.map((p) => p.amount))
+
+  const totalCharges =
+    f.total_charges !== undefined || f.totalAmount !== undefined
+      ? fromCents(toCents(f.total_charges ?? f.totalAmount))
+      : fromCents(chargesCents)
+  const totalPaid =
+    f.total_payments !== undefined || f.totalPaid !== undefined
+      ? fromCents(toCents(f.total_payments ?? f.totalPaid))
+      : fromCents(paymentsCents)
+  const balanceDue =
+    f.balance !== undefined || f.balanceDue !== undefined
+      ? fromCents(toCents(f.balance ?? f.balanceDue))
+      : subtractMoney(totalCharges, totalPaid)
+
+  const computedTaxCents = sumCents(activeCharges.map((c) => c.taxAmount))
+  const totalTax =
+    f.total_tax !== undefined || f.totalTax !== undefined
+      ? fromCents(toCents(f.total_tax ?? f.totalTax))
+      : fromCents(computedTaxCents)
+  const subtotal =
+    f.subtotal !== undefined
+      ? fromCents(toCents(f.subtotal))
+      : subtractMoney(totalCharges, totalTax)
 
   return {
     id: f.id,
@@ -57,8 +81,8 @@ const normalizeFolio = (f: any): Folio => {
     roomNumber: f.room_number || f.roomNumber || '501',
     charges,
     payments,
-    subtotal: totalCharges * 0.9,
-    totalTax: totalCharges * 0.1,
+    subtotal,
+    totalTax,
     totalAmount: totalCharges,
     totalPaid,
     balanceDue,
@@ -89,18 +113,34 @@ export const foliosApi = {
     return normalizeFolio(response.data)
   },
 
-  // Post a line charge to a folio
+  // Post a line charge to a folio (with idempotency key support)
   postCharge: async (
     folioId: string,
-    payload: { department: string; description: string; amount: number; taxRate?: number; referenceNumber?: string }
+    payload: {
+      department: string
+      description: string
+      amount: number
+      taxRate?: number
+      referenceNumber?: string
+      idempotencyKey?: string
+    }
   ): Promise<FolioCharge> => {
-    const response = await apiClient.post<any>(`/folios/${folioId}/charges/`, {
-      source: payload.department.toUpperCase(),
-      description: payload.description,
-      amount: payload.amount,
-      tax_amount: payload.taxRate ? payload.amount * payload.taxRate : 0,
-      outlet_code: payload.referenceNumber || '',
-    })
+    const amountCents = toCents(payload.amount)
+    const taxCents = payload.taxRate ? Math.round(amountCents * payload.taxRate) : 0
+    const idempotencyKey = payload.idempotencyKey || createIdempotencyKey('chg')
+
+    const response = await apiClient.post<any>(
+      `/folios/${folioId}/charges/`,
+      {
+        source: payload.department.toUpperCase(),
+        description: payload.description,
+        amount: fromCents(amountCents),
+        tax_amount: fromCents(taxCents),
+        outlet_code: payload.referenceNumber || '',
+        idempotency_key: idempotencyKey,
+      },
+      { headers: { 'Idempotency-Key': idempotencyKey } }
+    )
     const item = response.data?.charge_event || response.data
     return {
       id: item.id || item.event_id,
@@ -149,28 +189,114 @@ export const foliosApi = {
     }
   },
 
-  // Record settlement payment
+  // Record settlement payment (with idempotency key protection)
   settlePayment: async (
     folioId: string,
-    payload: { amount: number; paymentMethod?: string; method?: string; transactionReference?: string }
+    payload: {
+      amount: number
+      paymentMethod?: string
+      method?: string
+      transactionReference?: string
+      idempotencyKey?: string
+    }
   ): Promise<FolioPayment> => {
     const method = (payload.paymentMethod || payload.method || 'credit_card').toUpperCase()
-    const response = await apiClient.post<any>(`/folios/${folioId}/payments/`, {
-      amount: payload.amount,
-      method,
-      paymentMethod: method,
-      transactionReference: payload.transactionReference || `TXN-${Date.now()}`,
-    })
+    const idempotencyKey = payload.idempotencyKey || createIdempotencyKey('pay')
+    const txnRef = payload.transactionReference || `TXN-${Date.now()}`
+
+    const response = await apiClient.post<any>(
+      `/folios/${folioId}/payments/`,
+      {
+        amount: fromCents(toCents(payload.amount)),
+        method,
+        payment_method: method,
+        paymentMethod: method,
+        transaction_id: txnRef,
+        transactionReference: txnRef,
+        idempotency_key: idempotencyKey,
+      },
+      { headers: { 'Idempotency-Key': idempotencyKey } }
+    )
     return {
-      id: response.data?.payment_id || `pay-${Date.now()}`,
+      id: response.data?.payment_id || response.data?.id || `pay-${Date.now()}`,
       folioId,
       paymentMethod: (payload.paymentMethod || payload.method || 'credit_card') as any,
-      amount: payload.amount,
-      transactionReference: payload.transactionReference || `TXN-${Date.now()}`,
+      amount: fromCents(toCents(payload.amount)),
+      transactionReference: txnRef,
       timestamp: new Date().toISOString(),
       processedBy: 'Front Desk',
       status: 'settled',
     }
+  },
+
+  // Post discount / adjustment on folio
+  postAdjustment: async (
+    folioId: string,
+    payload: { type: 'DISCOUNT' | 'ADJUSTMENT'; amount: number; reason: string; idempotencyKey?: string }
+  ): Promise<any> => {
+    const idempotencyKey = payload.idempotencyKey || createIdempotencyKey('adj')
+    const response = await apiClient.post<any>(
+      `/folios/${folioId}/adjustments/`,
+      {
+        type: payload.type,
+        amount: fromCents(toCents(payload.amount)),
+        reason: payload.reason,
+        idempotency_key: idempotencyKey,
+      },
+      { headers: { 'Idempotency-Key': idempotencyKey } }
+    )
+    return response.data
+  },
+
+  // Generate formal backend invoice record for folio
+  generateInvoice: async (folioId: string): Promise<any> => {
+    const response = await apiClient.post<any>(`/folios/${folioId}/generate-invoice/`)
+    return response.data
+  },
+
+  // Charge events ledger
+  getChargeEvents: async (): Promise<any[]> => {
+    const response = await apiClient.get<any>('/billing/charge-events/')
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
+  },
+
+  // Centralized payments ledger
+  getPayments: async (): Promise<any[]> => {
+    const response = await apiClient.get<any>('/payments/')
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
+  },
+
+  // Split payment across methods
+  splitPayment: async (payload: {
+    folio_id: string
+    splits: Array<{ payment_method: string; amount: number; reference?: string }>
+    idempotencyKey?: string
+  }): Promise<any> => {
+    const idempotencyKey = payload.idempotencyKey || createIdempotencyKey('split')
+    const response = await apiClient.post<any>(
+      '/payments/split/',
+      {
+        folio: payload.folio_id,
+        folio_id: payload.folio_id,
+        splits: payload.splits.map((s) => ({
+          payment_method: s.payment_method.toUpperCase(),
+          amount: fromCents(toCents(s.amount)),
+          transaction_reference: s.reference || '',
+        })),
+        idempotency_key: idempotencyKey,
+      },
+      { headers: { 'Idempotency-Key': idempotencyKey } }
+    )
+    return response.data
+  },
+
+  // Issue refund for settled payment
+  refundPayment: async (paymentId: string, payload: { amount?: number; reason: string }): Promise<any> => {
+    const response = await apiClient.post<any>(`/payments/${paymentId}/refund/`, {
+      ...(payload.amount !== undefined ? { amount: fromCents(toCents(payload.amount)) } : {}),
+      reason: payload.reason,
+    })
+    return response.data
   },
 
   // Tax Invoice PDF streaming download

@@ -126,4 +126,19 @@ export const diningApi = {
     const response = await apiClient.post<any>('/dining/orders/folio/', payload)
     return response.data
   },
+
+  // List active dining orders
+  getOrders: async (params?: { status?: string; tableId?: string }): Promise<any[]> => {
+    const response = await apiClient.get<any>('/dining/orders/', { params })
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
+  },
+
+  // Bill an existing dining order
+  billOrder: async (
+    orderId: string,
+    payload: { payment_method: string; amount: number; tip?: number; idempotency_key?: string }
+  ): Promise<any> => {
+    const response = await apiClient.post<any>(`/dining/orders/${orderId}/bill/`, payload)
+    return response.data
+  },
 }

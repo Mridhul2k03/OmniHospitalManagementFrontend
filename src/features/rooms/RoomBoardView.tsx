@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
+import { Link, useInRouterContext } from 'react-router-dom'
 import { useTenant } from '@/context/useTenant'
 import { useAuth } from '@/auth/useAuth'
 import { Button } from '@/components/ui/button'
@@ -8,18 +9,19 @@ import { useToast } from '@/components/ui/toast'
 import { Room, RoomStatus, RoomType, Floor } from '@/types'
 import { roomsApi } from '@/api/endpoints/rooms.api'
 import { propertiesApi } from '@/api/endpoints/properties.api'
-import { HotelSelectionsManager } from '@/features/admin/HotelSelectionsManager'
+import { HotelSelectionsManager } from '@/features/settings/components/HotelSelectionsManager'
+import { generateSlug, sanitizeSlugInput } from '@/utils/slug'
+import { extractApiErrorMessage } from '@/utils/errors'
 import {
   Sparkles,
   Filter,
   Wrench,
   RefreshCw,
   Plus,
-  BedDouble,
   Shield,
   DollarSign,
-  Layers,
   Sliders,
+  AlertCircle,
 } from 'lucide-react'
 
 // Helper to calculate exact status-matched box shadow and borders
@@ -93,18 +95,12 @@ const getRoomStatusColorInfo = (status: RoomStatus | string) => {
   }
 }
 
-const DEFAULT_ROOM_TYPES = [
-  { name: 'Ocean Executive King', rate: 340 },
-  { name: 'Deluxe Premier Suite', rate: 280 },
-  { name: 'Presidential Grand Suite', rate: 650 },
-  { name: 'Garden Villa Bungalow', rate: 420 },
-  { name: 'Standard Deluxe Room', rate: 210 },
-]
-
 export const RoomBoardView: React.FC = () => {
-  const { activeProperty } = useTenant()
+  const inRouter = useInRouterContext()
+  const { activeProperty, propertiesList, isLoadingProperties } = useTenant()
   const { hasRole, hasPermission } = useAuth()
   const { success, error, info } = useToast()
+  const hasNoProperty = !isLoadingProperties && propertiesList.length === 0 && !activeProperty?.id
 
   // Room state
   const [rooms, setRooms] = useState<Room[]>([])
@@ -114,15 +110,15 @@ export const RoomBoardView: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<RoomStatus | 'all'>('all')
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null)
   const [isDetailOpen, setIsDetailOpen] = useState(false)
-  const [isLoading, setIsLoading] = useState(true)
+  const [, setIsLoading] = useState(true)
 
   // Create Room modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const [isCreatingRoom, setIsCreatingRoom] = useState(false)
   const [newRoomNumber, setNewRoomNumber] = useState('')
   const [newFloorNumber, setNewFloorNumber] = useState(1)
-  const [newRoomTypeName, setNewRoomTypeName] = useState('Deluxe Premier Suite')
-  const [newRate, setNewRate] = useState(280)
+  const [newRoomTypeName, setNewRoomTypeName] = useState('')
+  const [newRate, setNewRate] = useState(0)
   const [newStatus, setNewStatus] = useState<RoomStatus>('available')
   const [newMaxOccupancy, setNewMaxOccupancy] = useState(2)
 
@@ -133,13 +129,14 @@ export const RoomBoardView: React.FC = () => {
   const [quickFloorName, setQuickFloorName] = useState('')
   const [isQuickTypeOpen, setIsQuickTypeOpen] = useState(false)
   const [quickTypeName, setQuickTypeName] = useState('')
+  const [quickTypeCode, setQuickTypeCode] = useState('')
+  const [isQuickTypeCodeManual, setIsQuickTypeCodeManual] = useState(false)
   const [quickTypeRate, setQuickTypeRate] = useState(300)
   const [quickTypeOccupancy, setQuickTypeOccupancy] = useState(2)
 
   // RBAC Permission Guard: only authorized managers or admins can create rooms and manage options
   const canCreateRoom =
     hasRole([
-      'super_admin',
       'org_admin',
       'property_manager',
       'president',
@@ -203,7 +200,13 @@ export const RoomBoardView: React.FC = () => {
   }, [loadRooms, loadRoomTypes, loadFloors])
 
   useEffect(() => {
-    loadAllData()
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) loadAllData()
+    })
+    return () => {
+      active = false
+    }
   }, [activeProperty.id, loadAllData])
 
   // Status transition handler
@@ -274,6 +277,7 @@ export const RoomBoardView: React.FC = () => {
         floorNumber: Number(newFloorNumber),
         currentRate: Number(newRate),
         status: newStatus,
+        propertyId: activeProperty?.id?.trim() || propertiesList[0]?.id?.trim() || undefined,
       })
 
       const completeNewRoom: Room = {
@@ -296,10 +300,10 @@ export const RoomBoardView: React.FC = () => {
       success('Room Unit Created', `Room ${newRoomNumber.trim()} (${newRoomTypeName}) added successfully to rack.`)
       setIsCreateModalOpen(false)
       setNewRoomNumber('')
-      setNewRate(280)
+      setNewRate(0)
       setNewFloorNumber(1)
-    } catch (err: any) {
-      error('Creation Failed', err?.response?.data?.detail || err?.message || 'Could not create room unit.')
+    } catch (err: unknown) {
+      error('Creation Failed', extractApiErrorMessage(err, 'Could not create room unit.'))
     } finally {
       setIsCreatingRoom(false)
     }
@@ -319,8 +323,8 @@ export const RoomBoardView: React.FC = () => {
       success('Floor Added', `Added ${created.name} and selected for new room.`)
       setIsQuickFloorOpen(false)
       setQuickFloorName('')
-    } catch (err) {
-      error('Floor Creation Failed', 'Could not create floor level.')
+    } catch (err: unknown) {
+      error('Floor Creation Failed', extractApiErrorMessage(err, 'Could not create floor level.'))
     }
   }
 
@@ -328,12 +332,16 @@ export const RoomBoardView: React.FC = () => {
   const handleQuickAddTypeSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!quickTypeName.trim()) return
+    const resolvedCode =
+      quickTypeCode.trim().replace(/(^-|-$)/g, '') || generateSlug(quickTypeName, { maxLength: 32 })
     try {
       const created = await roomsApi.createRoomType({
         name: quickTypeName.trim(),
+        code: resolvedCode || undefined,
         basePrice: Number(quickTypeRate),
+        baseOccupancy: Math.min(2, Number(quickTypeOccupancy) || 2),
         maxOccupancy: Number(quickTypeOccupancy),
-        propertyId: activeProperty.id,
+        propertyId: activeProperty?.id?.trim() || propertiesList[0]?.id?.trim() || undefined,
       })
       setRoomTypes((prev) => [...prev, created])
       setNewRoomTypeName(created.name)
@@ -342,8 +350,10 @@ export const RoomBoardView: React.FC = () => {
       success('Room Category Added', `Added ${created.name} and selected for new room.`)
       setIsQuickTypeOpen(false)
       setQuickTypeName('')
-    } catch (err) {
-      error('Category Creation Failed', 'Could not create room category.')
+      setQuickTypeCode('')
+      setIsQuickTypeCodeManual(false)
+    } catch (err: unknown) {
+      error('Category Creation Failed', extractApiErrorMessage(err, 'Could not create room category.'))
     }
   }
 
@@ -403,6 +413,32 @@ export const RoomBoardView: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Onboarding prompt when organization has 0 properties */}
+      {hasNoProperty && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3.5 text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Create a Property First</p>
+              <p className="text-[11px] opacity-90 mt-0.5">
+                Your organization does not have an active property yet. Create your first hotel property before adding Room Categories or Rooms.
+              </p>
+            </div>
+          </div>
+          {inRouter ? (
+            <Link to="/app/settings">
+              <Button type="button" size="sm" className="shrink-0">
+                Create Property
+              </Button>
+            </Link>
+          ) : (
+            <Button type="button" size="sm" onClick={() => window.location.assign('/app/settings')} className="shrink-0">
+              Create Property
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Status Summary Pills */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -547,10 +583,20 @@ export const RoomBoardView: React.FC = () => {
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         title="Create New Hotel Room"
-        description={`Deploy a new room or suite unit to ${activeProperty.name}`}
+        description={`Deploy a new room or suite unit to ${activeProperty.name || 'your property'}`}
         maxWidth="lg"
       >
         <form onSubmit={handleCreateRoomSubmit} className="space-y-4">
+          {hasNoProperty && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+              <span>No active property exists yet. Create a property first before adding rooms.</span>
+              {inRouter && (
+                <Link to="/app/settings">
+                  <Button type="button" size="sm" variant="outline">Create Property</Button>
+                </Link>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-foreground mb-1.5">
@@ -618,7 +664,12 @@ export const RoomBoardView: React.FC = () => {
                 {canCreateRoom && (
                   <button
                     type="button"
-                    onClick={() => setIsQuickTypeOpen(true)}
+                    onClick={() => {
+                      setQuickTypeName('')
+                      setQuickTypeCode('')
+                      setIsQuickTypeCodeManual(false)
+                      setIsQuickTypeOpen(true)
+                    }}
                     className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-0.5 cursor-pointer"
                   >
                     <Plus className="h-3 w-3" /> Add Category
@@ -631,24 +682,21 @@ export const RoomBoardView: React.FC = () => {
                   setNewRoomTypeName(e.target.value)
                   const match = roomTypes.find((t) => t.name === e.target.value)
                   if (match) setNewRate(match.basePrice)
-                  else {
-                    const defaultMatch = DEFAULT_ROOM_TYPES.find((t) => t.name === e.target.value)
-                    if (defaultMatch) setNewRate(defaultMatch.rate)
-                  }
                 }}
                 className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
               >
-                {roomTypes.length > 0
-                  ? roomTypes.map((t) => (
+                {roomTypes.length > 0 ? (
+                  <>
+                    <option value="">Select room type...</option>
+                    {roomTypes.map((t) => (
                       <option key={t.id} value={t.name}>
                         {t.name} (${t.basePrice}/night)
                       </option>
-                    ))
-                  : DEFAULT_ROOM_TYPES.map((t) => (
-                      <option key={t.name} value={t.name}>
-                        {t.name} (${t.rate}/night)
-                      </option>
                     ))}
+                  </>
+                ) : (
+                  <option value="">No room types configured — add a category first</option>
+                )}
               </select>
             </div>
 
@@ -791,6 +839,16 @@ export const RoomBoardView: React.FC = () => {
         maxWidth="sm"
       >
         <form onSubmit={handleQuickAddTypeSubmit} className="space-y-4">
+          {hasNoProperty && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+              <span>Create a property first before adding room categories.</span>
+              {inRouter && (
+                <Link to="/app/settings">
+                  <Button type="button" size="sm" variant="outline">Create Property</Button>
+                </Link>
+              )}
+            </div>
+          )}
           <div>
             <label className="block text-xs font-semibold text-foreground mb-1">
               Category Name <span className="text-rose-500">*</span>
@@ -800,8 +858,45 @@ export const RoomBoardView: React.FC = () => {
               required
               placeholder="e.g. Presidential Ocean Villa"
               value={quickTypeName}
-              onChange={(e) => setQuickTypeName(e.target.value)}
+              onChange={(e) => {
+                const nextName = e.target.value
+                setQuickTypeName(nextName)
+                if (!isQuickTypeCodeManual) {
+                  setQuickTypeCode(generateSlug(nextName, { maxLength: 32 }))
+                }
+              }}
               className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-foreground">
+                Code / Slug <span className="text-rose-500">*</span>
+              </label>
+              {isQuickTypeCodeManual && quickTypeName.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsQuickTypeCodeManual(false)
+                    setQuickTypeCode(generateSlug(quickTypeName, { maxLength: 32 }))
+                  }}
+                  className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  Auto
+                </button>
+              )}
+            </div>
+            <input
+              type="text"
+              required
+              placeholder="auto-generated-slug"
+              value={quickTypeCode}
+              onChange={(e) => {
+                setIsQuickTypeCodeManual(true)
+                setQuickTypeCode(sanitizeSlugInput(e.target.value, { preserveCase: true, maxLength: 32 }))
+              }}
+              className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm font-mono text-foreground focus:ring-2 focus:ring-primary focus:outline-none"
             />
           </div>
 

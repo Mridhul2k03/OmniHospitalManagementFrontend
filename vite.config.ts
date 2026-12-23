@@ -7,9 +7,9 @@ import { defineConfig, loadEnv } from "vite"
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
 
-  const port = parseInt(env.VITE_PORT || '5173', 10)
-  const backendTarget = env.VITE_BACKEND_URL || 'https://3lrrk4tb-8000.inc1.devtunnels.ms'
-  const wsTarget = env.VITE_WS_TARGET || 'wss://3lrrk4tb-8000.inc1.devtunnels.ms'
+  // Development-only proxy targets (never embedded in production static dist/ output)
+  const backendTarget = env.VITE_BACKEND_URL || 'http://127.0.0.1:8000'
+  const wsTarget = env.VITE_WS_TARGET || 'ws://127.0.0.1:8000'
 
   return {
     plugins: [react(), tailwindcss()],
@@ -18,26 +18,44 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(import.meta.dirname, "./src"),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/recharts') || id.includes('node_modules/d3-')) {
+              return 'vendor-charts'
+            }
+            if (
+              id.includes('node_modules/@tanstack/react-query') ||
+              id.includes('node_modules/axios') ||
+              id.includes('node_modules/zustand')
+            ) {
+              return 'vendor-query'
+            }
+            if (
+              id.includes('node_modules/react/') ||
+              id.includes('node_modules/react-dom/') ||
+              id.includes('node_modules/react-router')
+            ) {
+              return 'vendor-react'
+            }
+          },
+        },
+      },
+    },
     server: {
-      port,
       allowedHosts: true,
       proxy: {
         '/api': {
           target: backendTarget,
           changeOrigin: true,
-          secure: false,
-          headers: {
-            'X-Tunnel-Skip-Anti-Abuse-Page': 'true',
-          },
+          secure: mode === 'production',
         },
         '/ws': {
           target: wsTarget,
           ws: true,
           changeOrigin: true,
-          secure: false,
-          headers: {
-            'X-Tunnel-Skip-Anti-Abuse-Page': 'true',
-          },
+          secure: mode === 'production',
         },
       },
     },

@@ -14,6 +14,7 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTier, SubscriptionPlanDetail
     maxProperties: 1,
     maxRooms: 50,
     allowedModules: [
+      'dashboard',
       'frontdesk',
       'rooms',
       'reservations',
@@ -24,24 +25,23 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTier, SubscriptionPlanDetail
       'settings',
     ],
     features: [
-      'Single Property License (Up to 50 Rooms)',
       'Front Desk & Room Availability Matrix',
       'Guest Check-In & Folio Cashiering',
       'Housekeeping Cleanliness Queue',
       'Maintenance Work Orders',
-      'Standard Invoicing & Payments',
     ],
   },
   professional: {
     id: 'professional',
     name: 'Professional Resort',
-    tagline: 'Multi-outlet dining, events, spa & logistics for luxury resorts',
+    tagline: 'Multi-outlet dining, events, spa & logistics for full-service resorts',
     monthlyPrice: 499,
     annualPrice: 399,
     maxProperties: 5,
     maxRooms: 500,
     isPopular: true,
     allowedModules: [
+      'dashboard',
       'frontdesk',
       'rooms',
       'reservations',
@@ -63,24 +63,22 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTier, SubscriptionPlanDetail
       'loyalty',
     ],
     features: [
-      'Up to 5 Properties (Up to 500 Rooms)',
       'Everything in Starter',
       'Restaurant POS & Kitchen Display (KOT)',
       'Banquets, Events & Spa Wellness',
-      'Inventory & Procurement Supply Chain',
-      'Transport Fleet & Gate Security Access',
-      'Staff HR Rostering & Loyalty Engine',
+      'Inventory, Transport & Gate Security',
     ],
   },
   enterprise: {
     id: 'enterprise',
     name: 'Global Enterprise',
-    tagline: 'Unrestricted multi-property portfolio, AI pricing, OTA & Investor portal',
+    tagline: 'Multi-property portfolio, dynamic pricing, OTA & investor portal',
     monthlyPrice: 1299,
     annualPrice: 999,
     maxProperties: 999,
     maxRooms: 9999,
     allowedModules: [
+      'dashboard',
       'frontdesk',
       'rooms',
       'reservations',
@@ -107,14 +105,10 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTier, SubscriptionPlanDetail
       'system-status',
     ],
     features: [
-      'Unlimited Properties & Global Key Inventory',
       'Everything in Professional',
-      'Dynamic AI Yield & Rate Pricing Engine',
-      'Global 2-Way OTA Channel Manager (Booking/Expedia)',
+      'Dynamic Pricing & OTA Channel Manager',
       'Executive Cross-Property Portfolio Dashboards',
-      'Read-Only Shareholder & Investor Relations Portal',
-      'System & API Telemetry Deep Diagnostics',
-      'Dedicated 24/7 Enterprise SLA Support',
+      'Read-Only Shareholder Relations Portal',
     ],
   },
 }
@@ -125,43 +119,57 @@ const TIER_HIERARCHY: Record<SubscriptionTier, number> = {
   enterprise: 3,
 }
 
+export function normalizeSubscriptionTier(rawTier?: string | null): SubscriptionTier {
+  const normalized = (rawTier || '').trim().toLowerCase()
+  if (normalized === 'enterprise' || normalized === 'professional' || normalized === 'starter') {
+    return normalized
+  }
+  return 'starter'
+}
+
 export interface SubscriptionContextType {
   currentPlan: SubscriptionTier
+  subscriptionStatus: string | null
   planDetails: SubscriptionPlanDetails
+  enabledModules: string[]
   isFeatureAllowed: (minPlan?: SubscriptionTier) => boolean
+  canManageSubscription: boolean
   upgradePlan: (newPlan: SubscriptionTier) => Promise<void>
+  isUpdatingPlan: boolean
   isUpgradeModalOpen: boolean
   openUpgradeModal: (featureName?: string, requiredPlan?: SubscriptionTier) => void
   closeUpgradeModal: () => void
   upgradeModalContext: { featureName: string; requiredPlan: SubscriptionTier } | null
-  isSuperAdmin: boolean
-  isOwner: boolean
 }
 
 export const SubscriptionContext = createContext<SubscriptionContextType | undefined>(undefined)
 
 export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { success } = useToast()
-  const { user, activeTenant } = useAuth()
-  const isSuperAdmin = Boolean(user?.role?.toLowerCase() === 'super_admin' || user?.permissions?.includes('*'))
+  const { success, error: toastError } = useToast()
+  const { activeTenant, hasRole, isAuthenticated } = useAuth()
+  const [isUpdatingPlan, setIsUpdatingPlan] = useState(false)
 
-  const [currentPlan, setCurrentPlan] = useState<SubscriptionTier>(() => {
-    const saved = localStorage.getItem('hms_subscription_plan') as SubscriptionTier
-    if (saved && SUBSCRIPTION_PLANS[saved]) {
-      return saved
+  const [overrideTier, setOverrideTier] = useState<SubscriptionTier | null>(() => {
+    const saved = localStorage.getItem('hms_subscription_plan')
+    if (saved) {
+      return normalizeSubscriptionTier(saved)
     }
-    return 'enterprise' // Default to enterprise initially for full demo richness
+    return null
   })
 
-  // Synchronize plan with active tenant's subscription tier
   useEffect(() => {
-    if (activeTenant?.subscription_tier) {
-      const tier = activeTenant.subscription_tier.toLowerCase() as SubscriptionTier
-      if (SUBSCRIPTION_PLANS[tier]) {
-        setCurrentPlan(tier)
-      }
-    }
-  }, [activeTenant?.subscription_tier])
+    const handleClear = () => setOverrideTier(null)
+    window.addEventListener('omni_session_cleared', handleClear)
+    return () => window.removeEventListener('omni_session_cleared', handleClear)
+  }, [])
+
+  const currentPlan: SubscriptionTier = activeTenant?.subscription_tier
+    ? normalizeSubscriptionTier(activeTenant.subscription_tier)
+    : overrideTier || 'starter'
+
+  const subscriptionStatus = isAuthenticated ? (activeTenant?.subscription_status || 'active') : null
+
+  const canManageSubscription = hasRole(['org_admin', 'president', 'ceo'])
 
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false)
   const [upgradeModalContext, setUpgradeModalContext] = useState<{
@@ -169,48 +177,52 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     requiredPlan: SubscriptionTier
   } | null>(null)
 
-  // Platform Owners (Super Admins) have 100% unrestricted access to all modules and features.
-  // Plans strictly apply to tenant institutions and their users.
   const isFeatureAllowed = useCallback(
     (minPlan?: SubscriptionTier): boolean => {
-      if (isSuperAdmin) return true
       if (!minPlan) return true
       return TIER_HIERARCHY[currentPlan] >= TIER_HIERARCHY[minPlan]
     },
-    [isSuperAdmin, currentPlan]
+    [currentPlan]
   )
 
   const upgradePlan = useCallback(
     async (newPlan: SubscriptionTier) => {
-      setCurrentPlan(newPlan)
-      localStorage.setItem('hms_subscription_plan', newPlan)
+      if (!canManageSubscription) {
+        toastError('Permission Denied', 'Only an Organization Admin or Executive can change the subscription plan.')
+        return
+      }
 
+      setIsUpdatingPlan(true)
       try {
-        // Persist to backend if API is reachable
         await apiClient.post('/organizations/switch-plan/', {
           subscription_tier: newPlan.toUpperCase(),
         })
-      } catch {
-        // Silently fallback if offline or demo mode
+        setOverrideTier(newPlan)
+        localStorage.setItem('hms_subscription_plan', newPlan)
+        success(
+          'Subscription Plan Updated',
+          `Organization plan updated to ${SUBSCRIPTION_PLANS[newPlan].name}.`
+        )
+        setIsUpgradeModalOpen(false)
+      } catch (err: unknown) {
+        const msg =
+          (err as { error?: { message?: string }; message?: string })?.error?.message ||
+          (err as { message?: string })?.message ||
+          'Unable to update subscription plan on server.'
+        toastError('Plan Change Failed', msg)
+      } finally {
+        setIsUpdatingPlan(false)
       }
-
-      success(
-        'Subscription Plan Updated',
-        `Tenant organization plan updated to ${SUBSCRIPTION_PLANS[newPlan].name}.`
-      )
-      setIsUpgradeModalOpen(false)
     },
-    [success]
+    [canManageSubscription, success, toastError]
   )
 
   const openUpgradeModal = useCallback(
     (featureName: string = 'Premium Feature', requiredPlan: SubscriptionTier = 'professional') => {
-      // Platform owners are never prompted to upgrade their own plan
-      if (isSuperAdmin) return
       setUpgradeModalContext({ featureName, requiredPlan })
       setIsUpgradeModalOpen(true)
     },
-    [isSuperAdmin]
+    []
   )
 
   const closeUpgradeModal = useCallback(() => {
@@ -218,19 +230,23 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setUpgradeModalContext(null)
   }, [])
 
+  const planDetails = SUBSCRIPTION_PLANS[currentPlan]
+
   return (
     <SubscriptionContext.Provider
       value={{
         currentPlan,
-        planDetails: SUBSCRIPTION_PLANS[currentPlan],
+        subscriptionStatus,
+        planDetails,
+        enabledModules: planDetails.allowedModules,
         isFeatureAllowed,
+        canManageSubscription,
         upgradePlan,
+        isUpdatingPlan,
         isUpgradeModalOpen,
         openUpgradeModal,
         closeUpgradeModal,
         upgradeModalContext,
-        isSuperAdmin,
-        isOwner: isSuperAdmin,
       }}
     >
       {children}

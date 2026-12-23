@@ -14,7 +14,6 @@ import {
   XCircle,
   RefreshCw,
   Server,
-  Database,
   Key,
   ShieldCheck,
   Zap,
@@ -33,94 +32,21 @@ interface EndpointStatus {
   status: 'idle' | 'testing' | 'success' | 'warning' | 'error'
   statusCode?: number
   latencyMs?: number
-  responseSample?: string
 }
 
-const INITIAL_ENDPOINTS: EndpointStatus[] = [
-  {
-    name: 'System Health Check',
-    method: 'GET',
-    url: '/health/',
-    category: 'Core',
-    status: 'idle',
-  },
-  {
-    name: 'Current User & RBAC',
-    method: 'GET',
-    url: '/auth/me/',
-    category: 'Core',
-    status: 'idle',
-  },
-  {
-    name: 'Multi-Tenant Properties',
-    method: 'GET',
-    url: '/properties/',
-    category: 'Core',
-    status: 'idle',
-  },
-  {
-    name: 'Rooms & Inventory Rack',
-    method: 'GET',
-    url: '/rooms/',
-    category: 'PMS',
-    status: 'idle',
-  },
-  {
-    name: 'Live Reservations Manifest',
-    method: 'GET',
-    url: '/reservations/',
-    category: 'PMS',
-    status: 'idle',
-  },
-  {
-    name: 'Financial Folios & Ledgers',
-    method: 'GET',
-    url: '/folios/',
-    category: 'Billing',
-    status: 'idle',
-  },
-  {
-    name: 'Executive Portfolio Comparison',
-    method: 'GET',
-    url: '/executive/property-comparison/',
-    category: 'Executive',
-    status: 'idle',
-  },
-  {
-    name: 'Shareholder Financial Audits',
-    method: 'GET',
-    url: '/shareholder/financials/',
-    category: 'Executive',
-    status: 'idle',
-  },
-  {
-    name: 'Dining & Table POS Engine',
-    method: 'GET',
-    url: '/dining/tables/',
-    category: 'Operations',
-    status: 'idle',
-  },
-  {
-    name: 'Housekeeping Cleanliness Queue',
-    method: 'GET',
-    url: '/housekeeping/tasks/',
-    category: 'Operations',
-    status: 'idle',
-  },
-  {
-    name: 'Maintenance & Work Orders',
-    method: 'GET',
-    url: '/maintenance/work-orders/',
-    category: 'Operations',
-    status: 'idle',
-  },
-  {
-    name: 'Fleet Logistics & Transport',
-    method: 'GET',
-    url: '/transport/fleet/',
-    category: 'Operations',
-    status: 'idle',
-  },
+const CLIENT_ENDPOINTS: EndpointStatus[] = [
+  { name: 'Service Health Check', method: 'GET', url: '/health/', category: 'Core', status: 'idle' },
+  { name: 'Current User & RBAC', method: 'GET', url: '/auth/me/', category: 'Core', status: 'idle' },
+  { name: 'Authorized Properties', method: 'GET', url: '/properties/', category: 'Core', status: 'idle' },
+  { name: 'Rooms & Inventory Rack', method: 'GET', url: '/rooms/', category: 'PMS', status: 'idle' },
+  { name: 'Live Reservations Manifest', method: 'GET', url: '/reservations/', category: 'PMS', status: 'idle' },
+  { name: 'Financial Folios & Ledgers', method: 'GET', url: '/folios/', category: 'Billing', status: 'idle' },
+  { name: 'Executive Portfolio Comparison', method: 'GET', url: '/executive/property-comparison/', category: 'Executive', status: 'idle' },
+  { name: 'Shareholder Financial Audits', method: 'GET', url: '/shareholder/financials/', category: 'Executive', status: 'idle' },
+  { name: 'Dining & Table POS Engine', method: 'GET', url: '/dining/tables/', category: 'Operations', status: 'idle' },
+  { name: 'Housekeeping Cleanliness Queue', method: 'GET', url: '/housekeeping/tasks/', category: 'Operations', status: 'idle' },
+  { name: 'Maintenance & Work Orders', method: 'GET', url: '/maintenance/work-orders/', category: 'Operations', status: 'idle' },
+  { name: 'Fleet Logistics & Transport', method: 'GET', url: '/transport/fleet/', category: 'Operations', status: 'idle' },
 ]
 
 export const SystemStatusHub: React.FC = () => {
@@ -128,52 +54,45 @@ export const SystemStatusHub: React.FC = () => {
   const { activeOrg, activeProperty } = useTenant()
   const { success, warning, error } = useToast()
 
-  const [endpoints, setEndpoints] = useState<EndpointStatus[]>(INITIAL_ENDPOINTS)
+  const [endpoints, setEndpoints] = useState<EndpointStatus[]>(CLIENT_ENDPOINTS)
   const [isAuditing, setIsAuditing] = useState(false)
   const [overallHealth, setOverallHealth] = useState<'healthy' | 'degraded' | 'offline'>('healthy')
-  const [avgLatency, setAvgLatency] = useState<number>(14)
-  const [lastChecked, setLastChecked] = useState<string>('Just now')
+  const [avgLatency, setAvgLatency] = useState<number>(0)
+  const [lastChecked, setLastChecked] = useState<string>('—')
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('all')
 
-  // Ping a single endpoint
   const testEndpoint = useCallback(
     async (endpoint: EndpointStatus): Promise<EndpointStatus> => {
       const start = performance.now()
       try {
         const res = await apiClient.get(endpoint.url)
         const latencyMs = Math.round(performance.now() - start)
-        const dataPreview =
-          typeof res.data === 'object'
-            ? JSON.stringify(res.data).substring(0, 120) + '...'
-            : String(res.data).substring(0, 120)
 
         return {
           ...endpoint,
           status: res.status >= 200 && res.status < 300 ? 'success' : 'warning',
           statusCode: res.status,
           latencyMs,
-          responseSample: dataPreview,
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         const latencyMs = Math.round(performance.now() - start)
+        const statusCode = (err as { status?: number })?.status || 500
         return {
           ...endpoint,
           status: 'error',
-          statusCode: err.response?.status || 500,
+          statusCode,
           latencyMs,
-          responseSample: err.message || 'Connection failed or timeout',
         }
       }
     },
     []
   )
 
-  // Run full health audit
   const runFullAudit = useCallback(async () => {
     setIsAuditing(true)
     setEndpoints((prev) => prev.map((e) => ({ ...e, status: 'testing' })))
 
-    const results = await Promise.all(INITIAL_ENDPOINTS.map((ep) => testEndpoint(ep)))
+    const results = await Promise.all(CLIENT_ENDPOINTS.map((ep) => testEndpoint(ep)))
     setEndpoints(results)
     setIsAuditing(false)
     setLastChecked(new Date().toLocaleTimeString())
@@ -185,19 +104,27 @@ export const SystemStatusHub: React.FC = () => {
 
     if (successful.length === results.length) {
       setOverallHealth('healthy')
-      success('System Audit Complete', `All ${results.length} API services operational with ${avg}ms average latency.`)
-    } else if (successful.length > results.length / 2) {
+      success('Connectivity Audit Complete', `All ${results.length} tenant API services operational (${avg}ms avg).`)
+    } else if (successful.length > 0) {
       setOverallHealth('degraded')
-      warning('System Health Warning', `${results.length - successful.length} endpoints experienced latency or non-200 responses.`)
+      warning('Service Connectivity Warning', `${results.length - successful.length} endpoints returned errors or restricted access.`)
     } else {
       setOverallHealth('offline')
-      error('System Connectivity Alert', 'Majority of endpoints could not be reached. Ensure Django backend is running.')
+      error('Connectivity Alert', 'Client API services could not be reached.')
     }
   }, [testEndpoint, success, warning, error])
 
   // Automatically execute an initial check on mount
   useEffect(() => {
-    runFullAudit()
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) {
+        void runFullAudit()
+      }
+    })
+    return () => {
+      active = false
+    }
   }, [runFullAudit])
 
   const filteredEndpoints = endpoints.filter((e) => {
@@ -206,7 +133,6 @@ export const SystemStatusHub: React.FC = () => {
   })
 
   const successCount = endpoints.filter((e) => e.status === 'success').length
-  const errorCount = endpoints.filter((e) => e.status === 'error').length
 
   return (
     <div className="space-y-6">
@@ -214,17 +140,17 @@ export const SystemStatusHub: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">System & API Health Hub</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">Property Connectivity & Diagnostics</h1>
             <Badge
               variant={overallHealth === 'healthy' ? 'default' : overallHealth === 'degraded' ? 'secondary' : 'destructive'}
               className="gap-1 px-2.5 py-0.5 text-xs font-semibold"
             >
               <span className={`h-2 w-2 rounded-full ${overallHealth === 'healthy' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-              {overallHealth === 'healthy' ? 'Full Interconnection Active' : overallHealth === 'degraded' ? 'Degraded Connectivity' : 'Offline'}
+              {overallHealth === 'healthy' ? 'Connected' : overallHealth === 'degraded' ? 'Degraded Connectivity' : 'Offline'}
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Real-time telemetry, DRF backend endpoint matrix, JWT claims inspection, and database synchronization.
+            Authorized organization and property API availability, latency diagnostics, and active session claims.
           </p>
         </div>
 
@@ -264,14 +190,14 @@ export const SystemStatusHub: React.FC = () => {
         />
         <StatCard
           title="Active Tenant Org"
-          value={activeOrg.code || 'GHHG'}
-          subtitle={activeOrg.name}
+          value={activeOrg.code || '—'}
+          subtitle={activeOrg.name || 'No organization selected'}
           icon={<Server className="h-4 w-4" />}
         />
         <StatCard
           title="Selected Property"
-          value={activeProperty.code || 'GHP-NY'}
-          subtitle={activeProperty.name}
+          value={activeProperty.code || '—'}
+          subtitle={activeProperty.name || 'No property selected'}
           icon={<HardDrive className="h-4 w-4" />}
         />
         <StatCard
@@ -301,11 +227,8 @@ export const SystemStatusHub: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="rounded-md bg-background px-2.5 py-1 border border-border text-muted-foreground">
-                Base URL: <code className="text-foreground font-mono">{import.meta.env.VITE_BACKEND_URL || 'https://3lrrk4tb-8000.inc1.devtunnels.ms'}/api/v1</code>
-              </span>
               <span className="rounded-md bg-emerald-500/10 px-2.5 py-1 text-emerald-600 font-semibold flex items-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5" /> DRF Connected
+                <CheckCircle2 className="h-3.5 w-3.5" /> Tenant Scoped
               </span>
             </div>
           </div>
@@ -428,70 +351,33 @@ export const SystemStatusHub: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* DRF Architecture & Integration Reference */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Backend Stack Summary */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <Database className="h-4 w-4 text-primary" />
-              Backend Architecture & Database Pipeline
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2.5 text-xs">
-            <div className="flex items-center justify-between border-b border-border/50 pb-2">
-              <span className="text-muted-foreground">Backend Engine</span>
-              <span className="font-semibold text-foreground">Django 6.0 + Django REST Framework</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-border/50 pb-2">
-              <span className="text-muted-foreground">Database Engine</span>
-              <span className="font-semibold text-foreground">SQLite (Multi-Tenant Scoped Model Layer)</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-border/50 pb-2">
-              <span className="text-muted-foreground">Authentication Protocol</span>
-              <span className="font-semibold text-foreground">JWT (JSON Web Token) with Automatic Refresh</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-border/50 pb-2">
-              <span className="text-muted-foreground">State Transition Safeguards</span>
-              <span className="font-semibold text-foreground">Strict Status State Machine with Audit Logs</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Dev Proxy Binding</span>
-              <span className="font-mono text-emerald-600 font-medium">Vite :5173 ➔ {import.meta.env.VITE_BACKEND_URL ? import.meta.env.VITE_BACKEND_URL.replace('https://', '') : 'DevTunnel'}</span>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Live Active JWT Token Inspector */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-primary" />
-              Active Session Claims & Context
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs">
-            <div className="rounded-lg bg-muted/60 p-3 font-mono text-[11px] text-muted-foreground overflow-x-auto">
-              <p className="text-emerald-500 font-semibold mb-1">// Current Client JWT Claims</p>
-              <pre>
+      {/* Active Client Session Claims */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm font-semibold flex items-center gap-2">
+            <Terminal className="h-4 w-4 text-primary" />
+            Active Session Context
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="text-xs">
+          <div className="rounded-lg bg-muted/60 p-3 font-mono text-[11px] text-muted-foreground overflow-x-auto">
+            <pre>
 {JSON.stringify(
   {
-    user: user ? `${user.firstName} ${user.lastName}` : 'Administrator',
-    email: user?.email || 'admin@omnihospitality.com',
-    role: user?.role || 'administrator',
-    active_property: activeProperty.name,
-    organization_id: activeOrg.id,
-    token_status: tokens?.access ? 'VALID_BEARER' : 'DEMO_SESSION',
-    timestamp: new Date().toISOString(),
+    user: user ? `${user.firstName} ${user.lastName}` : 'Unauthenticated',
+    email: user?.email || '—',
+    role: user?.role || '—',
+    active_property: activeProperty.name || '—',
+    organization_id: activeOrg.id || '—',
+    token_status: tokens?.access ? 'VALID_BEARER' : 'COOKIE_OR_UNSET',
   },
   null,
   2
 )}
-              </pre>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+            </pre>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   )
 }

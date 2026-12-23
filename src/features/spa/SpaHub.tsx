@@ -18,20 +18,19 @@ export const SpaHub: React.FC = () => {
 
   // New booking state
   const [guestName, setGuestName] = useState('')
-  const [roomNum, setRoomNum] = useState('501')
+  const [roomNum, setRoomNum] = useState('')
   const [selectedServiceId, setSelectedServiceId] = useState('')
   const [scheduledTime, setScheduledTime] = useState('18:00')
 
   React.useEffect(() => {
     let mounted = true
-    setIsLoading(true)
     Promise.all([spaApi.getServices(), spaApi.getAppointments()])
       .then(([svcData, aptData]) => {
         if (!mounted) return
         setServices(svcData)
         setAppointments(aptData)
-        if (svcData.length > 0 && !selectedServiceId) {
-          setSelectedServiceId(svcData[0].id)
+        if (svcData.length > 0) {
+          setSelectedServiceId((prev) => prev || svcData[0].id)
         }
       })
       .catch((err) => {
@@ -51,12 +50,12 @@ export const SpaHub: React.FC = () => {
     if (!svc) return
 
     const newAptData: Partial<SpaAppointment> = {
-      propertyId: 'prop-001',
+      propertyId: '',
       guestName,
       roomNumber: roomNum,
       serviceName: svc.name,
-      therapistName: 'Maya Thorne',
-      scheduledDateTime: `2026-09-17 ${scheduledTime}`,
+      therapistName: '',
+      scheduledDateTime: `${new Date().toISOString().split('T')[0]} ${scheduledTime}`,
       durationMinutes: svc.durationMinutes,
       amount: svc.price,
       status: 'booked',
@@ -71,7 +70,7 @@ export const SpaHub: React.FC = () => {
       )
       setIsBookOpen(false)
       setGuestName('')
-    } catch (err) {
+    } catch {
       error('Booking Failed', 'Unable to persist spa appointment.')
     }
   }

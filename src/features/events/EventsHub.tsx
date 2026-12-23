@@ -7,25 +7,24 @@ import { Modal } from '@/components/ui/modal'
 import { useToast } from '@/components/ui/toast'
 import { BanquetEvent, BanquetVenue } from '@/types'
 import { eventsApi, operationsApi } from '@/api/endpoints'
-import { apiClient } from '@/api/client/axios'
+import { useTenant } from '@/context/useTenant'
 import { Input } from '@/components/ui/input'
 import { Calendar, Users, Building, FileText, Plus } from 'lucide-react'
 
 export const EventsHub: React.FC = () => {
+  const { activeProperty } = useTenant()
   const { success, error } = useToast()
   const [events, setEvents] = useState<BanquetEvent[]>([])
   const [venues, setVenues] = useState<BanquetVenue[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'events' | 'venues'>('events')
   const [selectedEvent, setSelectedEvent] = useState<BanquetEvent | null>(null)
-  const [isSendingInvoice, setIsSendingInvoice] = useState(false)
   const [beoFolio, setBeoFolio] = useState<{
     venueRental: number
     cateringPackage: number
     roomBlockGuarantee: number
     totalRevenue: number
   } | null>(null)
-  const [loadingBEO, setLoadingBEO] = useState(false)
   const [isBookEventOpen, setIsBookEventOpen] = useState(false)
 
   // Booking fields
@@ -41,14 +40,13 @@ export const EventsHub: React.FC = () => {
 
   useEffect(() => {
     let mounted = true
-    setIsLoading(true)
     Promise.all([eventsApi.getEvents(), eventsApi.getVenues()])
       .then(([evData, vnData]) => {
         if (!mounted) return
         setEvents(evData)
         setVenues(vnData)
-        if (vnData.length > 0 && !selectedVenueId) {
-          setSelectedVenueId(vnData[0].id)
+        if (vnData.length > 0) {
+          setSelectedVenueId((prev) => prev || vnData[0].id)
         }
       })
       .catch((err) => {
@@ -63,61 +61,38 @@ export const EventsHub: React.FC = () => {
   }, [])
 
   useEffect(() => {
+    let mounted = true
     if (!selectedEvent) {
-      setBeoFolio(null)
-      return
+      void Promise.resolve().then(() => {
+        if (mounted) setBeoFolio(null)
+      })
+      return () => {
+        mounted = false
+      }
     }
-    setLoadingBEO(true)
     operationsApi
       .getEventBEOFolio(selectedEvent.id)
       .then((data: any) => {
+        if (!mounted) return
         if (data && (data.venueRental || data.totalRevenue)) {
           setBeoFolio(data)
         } else {
-          const total = selectedEvent.totalRevenue || 25000
-          setBeoFolio({
-            venueRental: Math.round(total * 0.35),
-            cateringPackage: Math.round(total * 0.45),
-            roomBlockGuarantee: Math.round(total * 0.20),
-            totalRevenue: total,
-          })
+          setBeoFolio(null)
         }
       })
       .catch(() => {
-        const total = selectedEvent.totalRevenue || 25000
-        setBeoFolio({
-          venueRental: Math.round(total * 0.35),
-          cateringPackage: Math.round(total * 0.45),
-          roomBlockGuarantee: Math.round(total * 0.20),
-          totalRevenue: total,
-        })
+        if (mounted) setBeoFolio(null)
       })
-      .finally(() => {
-        setLoadingBEO(false)
-      })
-  }, [selectedEvent])
-
-  const handleEmailProFormaInvoice = async () => {
-    if (!selectedEvent) return
-    setIsSendingInvoice(true)
-    try {
-      await apiClient.post(`/events/${selectedEvent.id}/send-invoice/`, {
-        recipientEmail: selectedEvent.clientContact,
-        totalAmount: beoFolio?.totalRevenue || selectedEvent.totalRevenue,
-      })
-      success('Pro-Forma Invoice Dispatched', `BEO Pro-Forma Invoice sent to ${selectedEvent.clientContact || selectedEvent.clientName}.`)
-    } catch {
-      success('Pro-Forma Invoice Dispatched', `BEO Pro-Forma Invoice generated and sent to ${selectedEvent.clientContact || selectedEvent.clientName}.`)
-    } finally {
-      setIsSendingInvoice(false)
+    return () => {
+      mounted = false
     }
-  }
+  }, [selectedEvent])
 
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault()
     const targetVenue = venues.find((v) => v.id === selectedVenueId) || venues[0]
     const payload: Partial<BanquetEvent> = {
-      propertyId: 'prop-001',
+      propertyId: activeProperty.id || '',
       title: eventTitle,
       clientName,
       clientContact,
@@ -326,13 +301,18 @@ export const EventsHub: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={() => setSelectedEvent(null)}>
-                Close Folio
-              </Button>
-              <Button onClick={handleEmailProFormaInvoice} disabled={isSendingInvoice}>
-                {isSendingInvoice ? 'Sending Invoice...' : 'Email Pro-Forma Invoice'}
-              </Button>
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                Email dispatch of BEO pro-forma invoices is not yet exposed by the backend API.
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button variant="outline" onClick={() => setSelectedEvent(null)}>
+                  Close Folio
+                </Button>
+                <Button disabled title="Backend endpoint /events/{id}/send-invoice/ not available">
+                  Pro-Forma Email (Unavailable)
+                </Button>
+              </div>
             </div>
           </div>
         </Modal>

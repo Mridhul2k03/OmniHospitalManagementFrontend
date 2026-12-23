@@ -38,7 +38,9 @@ export const kotApi = {
       })
       const list = Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
       if (list && list.length > 0) return list
-    } catch {}
+    } catch {
+      // Fallback to /dining/kot/
+    }
     const response = await apiClient.get<KOTOrder[]>('/dining/kot/', {
       params: station ? { station } : undefined,
     })
@@ -79,5 +81,20 @@ export const kotApi = {
   }): Promise<KOTOrder> => {
     const response = await apiClient.post<KOTOrder>('/dining/kot/', payload)
     return response.data
+  },
+
+  getStations: async (): Promise<any[]> => {
+    const response = await apiClient.get<any>('/kot/stations/')
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
+  },
+
+  getKdsBoard: async (): Promise<any> => {
+    const response = await apiClient.get<any>('/kot/kds/')
+    return response.data
+  },
+
+  replayKotEvents: async (since = 0): Promise<any[]> => {
+    const response = await apiClient.get<any>('/kot/events/', { params: { since } })
+    return Array.isArray(response.data) ? response.data : (response.data?.events || response.data?.data || [])
   },
 }

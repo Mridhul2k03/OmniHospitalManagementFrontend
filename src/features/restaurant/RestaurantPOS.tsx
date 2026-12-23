@@ -16,33 +16,20 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Trash2,
-  Edit2,
-  CheckCircle2,
-  Check,
 } from 'lucide-react'
 
 import { diningApi } from '@/api/endpoints/dining.api'
-import { apiClient } from '@/api/client/axios'
-
-const DEFAULT_TABLE: DiningTable = {
-  id: 'tbl-1',
-  restaurantId: 'rest-1',
-  tableNumber: 'T-01',
-  capacity: 4,
-  status: 'available',
-  section: 'Main Dining',
-}
 
 export const RestaurantPOS: React.FC = () => {
-  const { success, warning, error: toastError } = useToast()
+  const { success, error: toastError } = useToast()
   const { hasRole, user } = useAuth()
   const [tables, setTables] = useState<DiningTable[]>([])
   const [menuItems, setMenuItems] = useState<MenuItem[]>([])
-  const [selectedTable, setSelectedTable] = useState<DiningTable>(DEFAULT_TABLE)
+  const [selectedTable, setSelectedTable] = useState<DiningTable | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<string>('All')
   const [cart, setCart] = useState<CartOrderItem[]>([])
   const [isRoomPostOpen, setIsRoomPostOpen] = useState(false)
-  const [targetRoom, setTargetRoom] = useState('501')
+  const [targetRoom, setTargetRoom] = useState('')
   const [loading, setLoading] = useState<boolean>(true)
 
   // Admin Modals
@@ -61,7 +48,6 @@ export const RestaurantPOS: React.FC = () => {
   const [newItemDescription, setNewItemDescription] = useState('')
 
   const canManageDining = hasRole([
-    'super_admin',
     'org_admin',
     'property_manager',
     'restaurant_pos',
@@ -80,12 +66,12 @@ export const RestaurantPOS: React.FC = () => {
         if (fetchedTables && fetchedTables.length > 0) {
           setTables(fetchedTables)
           setSelectedTable((prev) => {
-            const found = fetchedTables.find((t) => t.id === prev.id)
+            const found = prev ? fetchedTables.find((t) => t.id === prev.id) : undefined
             return found || fetchedTables[0]
           })
         } else {
-          setTables([DEFAULT_TABLE])
-          setSelectedTable(DEFAULT_TABLE)
+          setTables([])
+          setSelectedTable(null)
         }
         if (fetchedMenu && fetchedMenu.length > 0) {
           setMenuItems(fetchedMenu)
@@ -95,7 +81,13 @@ export const RestaurantPOS: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    loadData()
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) loadData()
+    })
+    return () => {
+      active = false
+    }
   }, [loadData])
 
   // Cart math
@@ -126,8 +118,8 @@ export const RestaurantPOS: React.FC = () => {
     setTables((prev) =>
       prev.map((t) => (t.id === tableId ? { ...t, status: nextStatus } : t))
     )
-    if (selectedTable.id === tableId) {
-      setSelectedTable((prev) => ({ ...prev, status: nextStatus }))
+    if (selectedTable?.id === tableId) {
+      setSelectedTable((prev) => (prev ? { ...prev, status: nextStatus } : null))
     }
 
     try {
@@ -199,22 +191,36 @@ export const RestaurantPOS: React.FC = () => {
     }
   }
 
-  // Settle Check via Payment Gateway / POS Terminal
+  // Settle Check via real Dining Order Billing backend workflow
   const handleSettleCheck = async () => {
     if (!selectedTable || cart.length === 0) return
     const currentTotal = total
     try {
-      await apiClient.post('/payments/', {
-        amount: currentTotal,
-        payment_method: 'CREDIT_CARD',
-        notes: `Dining Settlement Table ${selectedTable.tableNumber}`,
+      const order = await diningApi.createOrder({
+        tableId: selectedTable.id || selectedTable.tableNumber,
+        guestCount: selectedTable.capacity || 2,
+        serverName: user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : 'POS Server',
+        items: cart.map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: c.quantity,
+          specialInstructions: c.specialInstructions,
+        })),
       })
-    } catch (err) {
-      console.warn('Terminal payment recording note:', err)
+      if (order?.id) {
+        await diningApi.billOrder(order.id, {
+          payment_method: 'CREDIT_CARD',
+          amount: currentTotal,
+        })
+      }
+      handleUpdateTableStatus(selectedTable.id, 'available')
+      success(
+        'Card Payment Settled',
+        `$${currentTotal.toFixed(2)} billed and settled on backend for Table ${selectedTable.tableNumber}.`
+      )
+      setCart([])
+    } catch {
+      toastError('Billing Failed', 'Could not settle dining check on backend.')
     }
-    handleUpdateTableStatus(selectedTable.id, 'available')
-    success('Card Payment Settled', `$${currentTotal.toFixed(2)} charged via Terminal POS. Table ${selectedTable.tableNumber} is now available.`)
-    setCart([])
   }
 
   // Create New Table (Admin)
@@ -306,7 +312,7 @@ export const RestaurantPOS: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Restaurant Point of Sale (POS)</h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            The Palm Court Fine Dining • Floor Plan & Table Terminal
+            Outlet Dining • Floor Plan & Table Terminal
           </p>
         </div>
 
@@ -361,38 +367,44 @@ export const RestaurantPOS: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
-          {tables.map((table) => {
-            const isSelected = selectedTable.id === table.id
-            return (
-              <button
-                key={table.id}
-                type="button"
-                onClick={() => setSelectedTable(table)}
-                className={`rounded-xl border p-3 text-left transition-all cursor-pointer ${
-                  isSelected
-                    ? 'border-primary bg-primary/10 shadow-sm ring-1 ring-primary'
-                    : 'border-border bg-card hover:border-border/80'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-sm text-foreground">{table.tableNumber}</span>
-                  <span
-                    className={`h-2.5 w-2.5 rounded-full ${
-                      table.status === 'available'
-                        ? 'bg-emerald-500 shadow-xs shadow-emerald-500/50'
-                        : table.status === 'occupied'
-                        ? 'bg-sky-500 shadow-xs shadow-sky-500/50'
-                        : 'bg-amber-500 shadow-xs shadow-amber-500/50'
-                    }`}
-                  />
-                </div>
-                <p className="text-[10px] text-muted-foreground mt-1 font-medium truncate">{table.section}</p>
-                <p className="text-[10px] text-muted-foreground font-mono mt-0.5 capitalize">
-                  {table.capacity} Seats • {table.status}
-                </p>
-              </button>
-            )
-          })}
+          {tables.length === 0 ? (
+            <div className="col-span-full rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+              {loading ? 'Loading dining tables...' : 'No dining tables configured.'}
+            </div>
+          ) : (
+            tables.map((table) => {
+              const isSelected = selectedTable?.id === table.id
+              return (
+                <button
+                  key={table.id}
+                  type="button"
+                  onClick={() => setSelectedTable(table)}
+                  className={`rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                    isSelected
+                      ? 'border-primary bg-primary/10 shadow-sm ring-1 ring-primary'
+                      : 'border-border bg-card hover:border-border/80'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-sm text-foreground">{table.tableNumber}</span>
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${
+                        table.status === 'available'
+                          ? 'bg-emerald-500 shadow-xs shadow-emerald-500/50'
+                          : table.status === 'occupied'
+                          ? 'bg-sky-500 shadow-xs shadow-sky-500/50'
+                          : 'bg-amber-500 shadow-xs shadow-amber-500/50'
+                      }`}
+                    />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground mt-1 font-medium truncate">{table.section}</p>
+                  <p className="text-[10px] text-muted-foreground font-mono mt-0.5 capitalize">
+                    {table.capacity} Seats • {table.status}
+                  </p>
+                </button>
+              )
+            })
+          )}
         </div>
       </div>
 
@@ -461,40 +473,44 @@ export const RestaurantPOS: React.FC = () => {
           <CardHeader className="pb-3 border-b border-border">
             <div className="flex items-center justify-between">
               <div>
-                <CardTitle className="text-base">{selectedTable.tableNumber} Current Order</CardTitle>
-                <p className="text-xs text-muted-foreground mt-0.5">{selectedTable.section}</p>
+                <CardTitle className="text-base">{selectedTable ? `${selectedTable.tableNumber} Current Order` : 'No Table Selected'}</CardTitle>
+                <p className="text-xs text-muted-foreground mt-0.5">{selectedTable?.section || 'Select or create a table'}</p>
               </div>
-              <Badge
-                variant={
-                  selectedTable.status === 'available'
-                    ? 'success'
-                    : selectedTable.status === 'occupied'
-                    ? 'info'
-                    : 'warning'
-                }
-              >
-                {selectedTable.status.toUpperCase()}
-              </Badge>
+              {selectedTable && (
+                <Badge
+                  variant={
+                    selectedTable.status === 'available'
+                      ? 'success'
+                      : selectedTable.status === 'occupied'
+                      ? 'info'
+                      : 'warning'
+                  }
+                >
+                  {selectedTable.status.toUpperCase()}
+                </Badge>
+              )}
             </div>
 
             {/* Quick Table Status Modifier */}
-            <div className="flex items-center gap-1.5 pt-2 mt-2 border-t border-border/60">
-              <span className="text-[10px] text-muted-foreground font-semibold">Table Status:</span>
-              {(['available', 'occupied', 'billing'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => handleUpdateTableStatus(selectedTable.id, st)}
-                  className={`text-[10px] px-2 py-0.5 rounded capitalize font-medium cursor-pointer transition-colors ${
-                    selectedTable.status === st
-                      ? 'bg-primary text-primary-foreground font-bold'
-                      : 'bg-muted hover:bg-muted/80 text-muted-foreground'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
+            {selectedTable && (
+              <div className="flex items-center gap-1.5 pt-2 mt-2 border-t border-border/60">
+                <span className="text-[10px] text-muted-foreground font-semibold">Table Status:</span>
+                {(['available', 'occupied', 'billing'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => handleUpdateTableStatus(selectedTable.id, st)}
+                    className={`text-[10px] px-2 py-0.5 rounded capitalize font-medium cursor-pointer transition-colors ${
+                      selectedTable.status === st
+                        ? 'bg-primary text-primary-foreground font-bold'
+                        : 'bg-muted hover:bg-muted/80 text-muted-foreground'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            )}
           </CardHeader>
 
           <CardContent className="p-4 flex-1">
@@ -559,7 +575,7 @@ export const RestaurantPOS: React.FC = () => {
             <div className="mt-5 space-y-2">
               <Button
                 className="w-full gap-2 bg-rose-600 hover:bg-rose-700 text-white font-bold"
-                disabled={cart.length === 0}
+                disabled={cart.length === 0 || !selectedTable}
                 onClick={handleFireKOT}
               >
                 <Flame className="h-4 w-4" />
@@ -617,7 +633,7 @@ export const RestaurantPOS: React.FC = () => {
           <div className="rounded-lg bg-muted/40 p-3 border border-border text-xs space-y-1">
             <div className="flex justify-between">
               <span className="text-muted-foreground">Source:</span>
-              <span className="font-semibold text-foreground">{selectedTable.tableNumber} (Fine Dining)</span>
+              <span className="font-semibold text-foreground">{selectedTable?.tableNumber || 'Table'} (Dining)</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">Total Charge:</span>

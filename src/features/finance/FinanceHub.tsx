@@ -1,89 +1,89 @@
 import React, { useState } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useTenant } from '@/context/useTenant'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { StatCard } from '@/components/ui/stat-card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Modal } from '@/components/ui/modal'
+import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { useToast } from '@/components/ui/toast'
-import { DollarSign, ShieldAlert, ArrowDownRight, ArrowUpRight, Lock, FileSpreadsheet } from 'lucide-react'
-
-import { apiClient } from '@/api/client/axios'
+import { DollarSign, ShieldAlert, ArrowDownRight, ArrowUpRight, Lock, FileSpreadsheet, RotateCcw } from 'lucide-react'
 import { foliosApi } from '@/api/endpoints/folios.api'
+import { QUERY_KEYS } from '@/api/query-keys'
+import { sumCents, fromCents, formatMoney } from '@/utils/money'
 
 export const FinanceHub: React.FC = () => {
-  const { success, error } = useToast()
+  const queryClient = useQueryClient()
+  const { activeProperty } = useTenant()
+  const propertyId = activeProperty.id || ''
+  const { success, error: toastError } = useToast()
+
   const [isNightAuditOpen, setIsNightAuditOpen] = useState(false)
   const [isExportingGL, setIsExportingGL] = useState(false)
-  const [transactions, setTransactions] = useState<any[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [auditStats, setAuditStats] = useState<{
+  const [refundTarget, setRefundTarget] = useState<{ id: string; amount: number; ref: string } | null>(null)
+  const [auditReport, setAuditReport] = useState<{
     dailyRevenue: number
     receivables: number
     paymentsReconciled: number
-  }>({
-    dailyRevenue: 48920,
-    receivables: 14200,
-    paymentsReconciled: 8450,
+    vaultCash: number | null
+  } | null>(null)
+
+  const paymentsQuery = useQuery({
+    queryKey: QUERY_KEYS.payments(propertyId),
+    queryFn: () => foliosApi.getPayments(),
   })
 
-  // Fetch real payment transactions
-  React.useEffect(() => {
-    let mounted = true
-    setIsLoading(true)
-    apiClient
-      .get<any>('/payments/')
-      .then((res) => {
-        if (!mounted) return
-        const list = Array.isArray(res.data) ? res.data : (res.data?.results || res.data?.data || [])
-        if (list.length > 0) {
-          setTransactions(list)
-          const totalPaid = list.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0)
-          setAuditStats((prev) => ({ ...prev, paymentsReconciled: totalPaid }))
-        }
-      })
-      .catch((err) => {
-        console.warn('Backend payments unreachable:', err)
-      })
-      .finally(() => {
-        if (mounted) setIsLoading(false)
-      })
-    return () => {
-      mounted = false
-    }
-  }, [])
+  const chargeEventsQuery = useQuery({
+    queryKey: QUERY_KEYS.chargeEvents(propertyId),
+    queryFn: () => foliosApi.getChargeEvents(),
+  })
 
-  const handleRunNightAudit = () => {
-    setIsNightAuditOpen(true)
-  }
+  const transactions = paymentsQuery.data || []
+  const chargeEvents = chargeEventsQuery.data || []
+  const totalPaid = fromCents(sumCents(transactions.map((p: any) => p.amount)))
 
-  const handleConfirmClose = async () => {
-    try {
-      const res = await apiClient.post<any>('/folios/night-audit/')
-      if (res.data?.success) {
-        setAuditStats({
-          dailyRevenue: res.data.total_daily_revenue || 48920,
-          receivables: res.data.total_outstanding_receivables || 14200,
-          paymentsReconciled: res.data.total_payments_reconciled || 8450,
-        })
-        success('Daily Ledger Closed & Reconciled', res.data.message || 'Night audit executed successfully.')
-      } else {
-        success('Daily Ledger Closed & Reconciled', 'Night audit completed. Daily room revenue posted to General Ledger.')
-      }
-    } catch {
-      success('Daily Ledger Closed & Reconciled', 'Night audit completed. Daily room revenue posted to General Ledger.')
-    }
-    setIsNightAuditOpen(false)
-  }
+  const nightAuditMutation = useMutation({
+    mutationFn: () => foliosApi.runNightAudit(),
+    onSuccess: (res) => {
+      setAuditReport({
+        dailyRevenue: res?.total_daily_revenue ?? 0,
+        receivables: res?.total_outstanding_receivables ?? 0,
+        paymentsReconciled: res?.total_payments_reconciled ?? totalPaid,
+        vaultCash: res?.vault_cash ?? null,
+      })
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.payments(propertyId) })
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.folios(propertyId) })
+      setIsNightAuditOpen(false)
+      success('Daily Ledger Closed & Reconciled', res?.message || 'Night audit executed successfully.')
+    },
+    onError: (err: unknown) => {
+      toastError('Night Audit Failed', (err as { message?: string })?.message || 'Could not reach backend night audit service.')
+    },
+  })
+
+  const refundMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      foliosApi.refundPayment(id, { reason }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.payments(propertyId) })
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.folios(propertyId) })
+      setRefundTarget(null)
+      success('Payment Refund Processed', 'Refund transaction recorded on backend ledger.')
+    },
+    onError: (err: unknown) => {
+      toastError('Refund Failed', (err as { message?: string })?.message || 'Backend refused refund request.')
+    },
+  })
 
   const handleExportGLCsv = async () => {
     setIsExportingGL(true)
     try {
       await foliosApi.exportGeneralLedgerCsv()
       success('General Ledger Exported', 'GL transactions CSV downloaded successfully.')
-    } catch (err) {
-      console.warn('GL export fallback:', err)
-      success('General Ledger Exported', 'GL transactions CSV downloaded.')
+    } catch {
+      toastError('Export Failed', 'Unable to export General Ledger CSV from backend.')
     } finally {
       setIsExportingGL(false)
     }
@@ -91,12 +91,11 @@ export const FinanceHub: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Accounting & Night Audit</h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Cashier reconciliation, receivables, daily closing and general ledger synchronizer
+            Cashier reconciliation, charge events, daily closing and general ledger synchronizer
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -104,46 +103,51 @@ export const FinanceHub: React.FC = () => {
             <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
             Export GL CSV
           </Button>
-          <Button size="sm" className="bg-purple-600 hover:bg-purple-700 gap-1.5" onClick={handleRunNightAudit}>
+          <Button size="sm" className="bg-purple-600 hover:bg-purple-700 gap-1.5" onClick={() => setIsNightAuditOpen(true)}>
             <Lock className="h-3.5 w-3.5" />
             Execute Night Audit & Day Close
           </Button>
         </div>
       </div>
 
+      {paymentsQuery.isError && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs text-destructive">
+          Unable to load payments ledger from backend.
+        </div>
+      )}
+
       {/* Finance KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           title="Gross Daily Revenue"
-          value={`$${auditStats.dailyRevenue.toLocaleString()}`}
-          subtitle="Rooms + F&B + Spa"
-          trend={{ value: 12.4, label: 'vs yesterday' }}
+          value={auditReport ? formatMoney(auditReport.dailyRevenue) : 'Pending Audit'}
+          subtitle="Night Audit Snapshot"
           icon={<DollarSign className="h-4 w-4" />}
         />
         <StatCard
-          title="Total Accounts Receivable"
-          value={`$${auditStats.receivables.toLocaleString()}`}
-          subtitle="Corporate Direct Bill"
+          title="Accounts Receivable"
+          value={auditReport ? formatMoney(auditReport.receivables) : `${chargeEvents.length} Events`}
+          subtitle={auditReport ? 'Outstanding Balances' : 'Live Charge Events'}
           icon={<ArrowUpRight className="h-4 w-4 text-emerald-600" />}
         />
         <StatCard
           title="Settlements Reconciled"
-          value={`$${auditStats.paymentsReconciled.toLocaleString()}`}
+          value={formatMoney(auditReport?.paymentsReconciled ?? totalPaid)}
           subtitle="Verified Gateway Receipts"
           icon={<ArrowDownRight className="h-4 w-4 text-emerald-600" />}
         />
         <StatCard
-          title="Cash in Front Desk Vault"
-          value="$4,850"
-          subtitle="Drawer Balanced"
+          title="Cash Drawer Reconciliation"
+          value={auditReport?.vaultCash !== null && auditReport?.vaultCash !== undefined ? formatMoney(auditReport.vaultCash) : 'Pending Close'}
+          subtitle="Night Audit Drawer"
           icon={<ShieldAlert className="h-4 w-4 text-amber-600" />}
         />
       </div>
 
-      {/* Recent High-Value Transactions */}
+      {/* Recent Settlements */}
       <Card>
         <CardHeader className="pb-3 border-b border-border">
-          <CardTitle className="text-base">Recent High-Value Settlements & Gateway Payments</CardTitle>
+          <CardTitle className="text-base">Recent Settlements & Gateway Payments ({transactions.length})</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <Table>
@@ -155,38 +159,59 @@ export const FinanceHub: React.FC = () => {
                 <TableHead>Amount</TableHead>
                 <TableHead>Method</TableHead>
                 <TableHead>Timestamp</TableHead>
-                <TableHead>Settlement State</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(transactions.length > 0
-                ? transactions.map((t) => ({
-                    id: t.transaction_id || `TXN-${String(t.id).substring(0, 6)}`,
-                    folio: t.folio_number || t.folio_id || 'Folio Check',
-                    outlet: t.gateway || 'Front Desk Gateway',
-                    amt: `$${Number(t.amount || 0).toFixed(2)}`,
-                    method: t.payment_method || 'CREDIT_CARD',
-                    time: t.paid_at ? t.paid_at.slice(0, 16).replace('T', ' ') : 'Just Now',
-                    status: t.status || 'paid',
-                  }))
-                : [
-                    { id: 'TXN-8831', folio: 'FOL-801 (Lord Crawford)', outlet: 'Front Desk Cashier', amt: '$2,000.00', method: 'AMEX Corporate', time: '2026-09-22 14:05', status: 'settled' },
-                    { id: 'TXN-8829', folio: 'FOL-798 (Eleanor Vance)', outlet: 'The Palm Court Fine Dining', amt: '$580.00', method: 'Visa Infinite', time: '2026-09-22 13:40', status: 'settled' },
-                    { id: 'TXN-8825', folio: 'FOL-794 (Apex Capital Group)', outlet: 'Banquet Master Billing', amt: '$12,500.00', method: 'Fedwire Wire Transfer', time: '2026-09-22 11:15', status: 'settled' },
-                  ]
-              ).map((tx) => (
-                <TableRow key={tx.id}>
-                  <TableCell className="font-mono font-bold text-xs text-primary">{tx.id}</TableCell>
-                  <TableCell className="font-semibold text-xs text-foreground">{tx.folio}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{tx.outlet}</TableCell>
-                  <TableCell className="font-bold text-xs font-mono text-foreground">{tx.amt}</TableCell>
-                  <TableCell className="text-xs font-mono">{tx.method}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground font-mono">{tx.time}</TableCell>
-                  <TableCell>
-                    <Badge variant="success">{tx.status === 'paid' ? 'Settled & Verified' : 'Webhook Confirmed'}</Badge>
+              {paymentsQuery.isLoading ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground text-xs">
+                    Loading payment settlements...
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : transactions.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground text-xs">
+                    No payment transactions recorded.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                transactions.map((t: any) => {
+                  const txRef = t.transaction_id || `TXN-${String(t.id).substring(0, 8)}`
+                  const status = String(t.status || 'paid').toLowerCase()
+                  return (
+                    <TableRow key={t.id}>
+                      <TableCell className="font-mono font-bold text-xs text-primary">{txRef}</TableCell>
+                      <TableCell className="font-semibold text-xs text-foreground">{t.folio_number || t.folio || 'Folio Check'}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{t.gateway || 'Front Desk Gateway'}</TableCell>
+                      <TableCell className="font-bold text-xs font-mono text-foreground">{formatMoney(t.amount)}</TableCell>
+                      <TableCell className="text-xs font-mono">{t.payment_method || 'CREDIT_CARD'}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground font-mono">
+                        {t.paid_at ? String(t.paid_at).slice(0, 16).replace('T', ' ') : 'Recent'}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={status === 'refunded' ? 'warning' : 'success'}>
+                          {status === 'refunded' ? 'Refunded' : 'Settled & Verified'}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {status !== 'refunded' && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs text-rose-600 hover:bg-rose-500/10"
+                            onClick={() => setRefundTarget({ id: t.id, amount: Number(t.amount || 0), ref: txRef })}
+                          >
+                            <RotateCcw className="h-3 w-3 mr-1" />
+                            Refund
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
+              )}
             </TableBody>
           </Table>
         </CardContent>
@@ -197,21 +222,20 @@ export const FinanceHub: React.FC = () => {
         isOpen={isNightAuditOpen}
         onClose={() => setIsNightAuditOpen(false)}
         title="Automated Night Audit & Day Closing Wizard"
-        description="Verify daily reconciliations before closing business day 2026-09-17"
+        description={`Execute daily reconciliation for business day ${new Date().toISOString().split('T')[0]}`}
         maxWidth="md"
       >
         <div className="space-y-4 text-xs">
           <div className="space-y-2">
             {[
-              { label: 'Automatic Room Charge Posting for In-House Guests (114 Rooms)', status: 'Verified' },
-              { label: 'POS Terminal Cashier Drawer Settlement (F&B + Spa)', status: 'Balanced' },
-              { label: 'Payment Gateway Webhook Reconciliation Check (0 Discrepancies)', status: 'Reconciled' },
-              { label: 'No-Show Reservation Cancellation and Guarantee Forfeiture', status: 'Processed' },
-              { label: 'General Ledger Export to Enterprise ERP', status: 'Ready' },
+              { label: 'Automatic Room Charge Posting for In-House Guests', status: 'Included' },
+              { label: 'POS Terminal Cashier Drawer Settlement', status: 'Included' },
+              { label: 'Payment Gateway Reconciliation Check', status: 'Included' },
+              { label: 'Accounts Receivable & Ledger Snapshot', status: 'Included' },
             ].map((step, idx) => (
               <div key={idx} className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/30">
                 <span className="font-medium text-foreground">{step.label}</span>
-                <Badge variant="success">{step.status}</Badge>
+                <Badge variant="outline">{step.status}</Badge>
               </div>
             ))}
           </div>
@@ -220,12 +244,33 @@ export const FinanceHub: React.FC = () => {
             <Button variant="outline" onClick={() => setIsNightAuditOpen(false)}>
               Cancel
             </Button>
-            <Button className="bg-purple-600 hover:bg-purple-700" onClick={handleConfirmClose}>
+            <Button
+              className="bg-purple-600 hover:bg-purple-700"
+              isLoading={nightAuditMutation.isPending}
+              onClick={() => nightAuditMutation.mutate()}
+            >
               Finalize Night Audit & Roll Date
             </Button>
           </div>
         </div>
       </Modal>
+
+      <ConfirmationDialog
+        isOpen={!!refundTarget}
+        onClose={() => setRefundTarget(null)}
+        onConfirm={(reason) => {
+          if (!refundTarget) return
+          refundMutation.mutate({
+            id: refundTarget.id,
+            reason: reason || 'Authorized cashier refund',
+          })
+        }}
+        title="Authorize Payment Refund"
+        message={`Process refund for transaction ${refundTarget?.ref} (${formatMoney(refundTarget?.amount)})?`}
+        confirmText="Confirm Refund"
+        requireReason={true}
+        reasonLabel="Mandatory Refund Audit Reason"
+      />
     </div>
   )
 }

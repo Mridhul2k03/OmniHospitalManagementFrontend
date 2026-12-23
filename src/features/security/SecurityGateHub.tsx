@@ -7,9 +7,11 @@ import { Modal } from '@/components/ui/modal'
 import { useToast } from '@/components/ui/toast'
 import { GateVisitorLog } from '@/types'
 import { securityApi } from '@/api/endpoints'
+import { useTenant } from '@/context/useTenant'
 import { Plus, LogOut } from 'lucide-react'
 
 export const SecurityGateHub: React.FC = () => {
+  const { activeProperty } = useTenant()
   const { success, error } = useToast()
   const [logs, setLogs] = useState<GateVisitorLog[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -21,7 +23,6 @@ export const SecurityGateHub: React.FC = () => {
 
   useEffect(() => {
     let mounted = true
-    setIsLoading(true)
     securityApi
       .getGateLogs()
       .then((data) => {
@@ -41,7 +42,7 @@ export const SecurityGateHub: React.FC = () => {
   const handleRegisterEntry = async (e: React.FormEvent) => {
     e.preventDefault()
     const newLogData: Partial<GateVisitorLog> = {
-      propertyId: 'prop-001',
+      propertyId: activeProperty.id || '',
       visitorName: name,
       purpose,
       hostOrDestination: dest,
@@ -59,7 +60,7 @@ export const SecurityGateHub: React.FC = () => {
       setName('')
       setPlate('')
       setDest('')
-    } catch (err) {
+    } catch {
       error('Registration Failed', 'Unable to record visitor entry.')
     }
   }
@@ -69,7 +70,7 @@ export const SecurityGateHub: React.FC = () => {
       const updated = await securityApi.logExit(id)
       setLogs((prev) => prev.map((l) => (l.id === id ? updated : l)))
       success('Exit Verified & Logged', 'Visitor pass surrendered. Barrier opened for exit.')
-    } catch (err) {
+    } catch {
       error('Exit Log Failed', 'Unable to record visitor exit.')
     }
   }

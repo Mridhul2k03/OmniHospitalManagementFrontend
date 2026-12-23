@@ -8,21 +8,8 @@ import { shareholderApi, AppraisedAsset, FinancialFiling } from '@/api/endpoints
 import { ShareholderProfile } from '@/types'
 import {
   FileCheck2,
-  TrendingUp,
   Download,
 } from 'lucide-react'
-
-const DEFAULT_ASSETS: AppraisedAsset[] = [
-  { name: 'Grand Horizon Palace & Spa', loc: 'New York, USA', keys: 120, val: '$84,000,000', own: '100% Fee Simple' },
-  { name: 'Azure Bay Ocean Resort', loc: 'Miami Beach, USA', keys: 180, val: '$112,000,000', own: '100% Fee Simple' },
-  { name: 'Alpine Crest Chalets', loc: 'Aspen, Colorado', keys: 45, val: '$42,000,000', own: '100% Fee Simple' },
-]
-
-const DEFAULT_FILINGS: FinancialFiling[] = [
-  { id: 'f-1', period: 'Q3 FY26 Interim Financial Statement & Audit Review', date: 'September 15, 2026', size: '4.8 MB PDF' },
-  { id: 'f-2', period: 'Q2 FY26 Certified Balance Sheet & Income Statement', date: 'June 18, 2026', size: '5.2 MB PDF' },
-  { id: 'f-3', period: 'FY25 Annual Report & Audited Accounts', date: 'February 10, 2026', size: '14.6 MB PDF' },
-]
 
 export const ShareholderPortal: React.FC = () => {
   const { user } = useAuth()
@@ -30,8 +17,8 @@ export const ShareholderPortal: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'overview' | 'dividends' | 'financials'>('overview')
   const [profile, setProfile] = useState<ShareholderProfile | null>(null)
   const [dividends, setDividends] = useState<Array<{ id: string; quarter: string; declaredDate: string; paidDate: string; perShare: string; totalPaid: string; ref: string; status: string }>>([])
-  const [assets, setAssets] = useState<AppraisedAsset[]>(DEFAULT_ASSETS)
-  const [filings, setFilings] = useState<FinancialFiling[]>(DEFAULT_FILINGS)
+  const [assets, setAssets] = useState<AppraisedAsset[]>([])
+  const [filings, setFilings] = useState<FinancialFiling[]>([])
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
 
   // Fetch live shareholder data from backend
@@ -78,8 +65,8 @@ export const ShareholderPortal: React.FC = () => {
       await shareholderApi.downloadVoucherPdf(dividendId)
       success('Voucher Downloaded', 'Tax Withholding & Dividend Voucher PDF downloaded.')
     } catch (err) {
-      console.warn('Voucher download fallback:', err)
-      success('Voucher Downloaded', 'Tax Withholding & Dividend Voucher PDF downloaded.')
+      console.warn('Voucher download failed:', err)
+      error('Download Failed', 'Unable to download Tax Withholding & Dividend Voucher PDF.')
     } finally {
       setDownloadingId(null)
     }
@@ -91,28 +78,28 @@ export const ShareholderPortal: React.FC = () => {
       await shareholderApi.downloadFilingPdf(filing.id, filing.period)
       success('Certified Copy Downloaded', `Downloaded: ${filing.period}`)
     } catch (err) {
-      console.warn('Filing download fallback:', err)
-      success('Certified Copy Downloaded', `Downloaded: ${filing.period}`)
+      console.warn('Filing download failed:', err)
+      error('Download Failed', `Unable to download ${filing.period}.`)
     } finally {
       setDownloadingId(null)
     }
   }
 
-  const shareCountDisplay = profile?.totalShares
+  const shareCountDisplay = profile?.totalShares !== undefined
     ? `${profile.totalShares.toLocaleString()} Shares`
-    : (profile as any)?.sharesOwned
+    : (profile as any)?.sharesOwned !== undefined
     ? `${(profile as any).sharesOwned.toLocaleString()} Shares`
-    : '50,000 Shares'
+    : '0 Shares'
 
   const ownershipPercentDisplay = profile?.equityPercentage !== undefined
     ? `${profile.equityPercentage}%`
-    : (profile as any)?.ownershipPercentage
+    : (profile as any)?.ownershipPercentage !== undefined
     ? `${(profile as any).ownershipPercentage}%`
-    : '4.25%'
+    : '0%'
 
-  const ytdDividendsDisplay = (profile as any)?.totalDividendsReceived
+  const ytdDividendsDisplay = (profile as any)?.totalDividendsReceived !== undefined
     ? `$${(profile as any).totalDividendsReceived.toLocaleString()}`
-    : '$204,000.00'
+    : '$0.00'
 
   return (
     <div className="space-y-6">
@@ -127,7 +114,7 @@ export const ShareholderPortal: React.FC = () => {
               <Badge variant="success">Certified Shareholder</Badge>
             </div>
             <p className="text-sm text-slate-400 mt-1 max-w-xl leading-relaxed">
-              Grand Horizon Hospitality Group PLC Official Investor Portal. Access certified quarterly audited financial statements, historical dividend records, and portfolio distributions.
+              {user?.organizationName || 'Investor Relations'} Official Portal. Access certified quarterly audited financial statements, historical dividend records, and portfolio distributions.
             </p>
           </div>
 
@@ -178,15 +165,19 @@ export const ShareholderPortal: React.FC = () => {
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
               <span className="text-xs font-semibold text-slate-400">Book Value Per Share</span>
-              <p className="text-2xl font-black text-slate-100 font-mono mt-1">$48.60</p>
-              <p className="text-xs text-emerald-400 mt-1 flex items-center gap-1">
-                <TrendingUp className="h-3 w-3" /> +16.2% NAV Growth YoY
+              <p className="text-2xl font-black text-slate-100 font-mono mt-1">
+                {(profile as any)?.bookValuePerShare ? `$${(profile as any).bookValuePerShare}` : '—'}
               </p>
+              <p className="text-xs text-slate-500 mt-1">Net Asset Value</p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
               <span className="text-xs font-semibold text-slate-400">External Auditor Rating</span>
-              <p className="text-2xl font-black text-amber-400 font-mono mt-1">Unqualified / Clean</p>
-              <p className="text-xs text-slate-500 mt-1">Ernst & Young Audit Opinion</p>
+              <p className="text-2xl font-black text-amber-400 font-mono mt-1">
+                {(profile as any)?.auditRating || '—'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                {(profile as any)?.auditorName || 'External Audit Opinion'}
+              </p>
             </div>
           </div>
 
@@ -206,15 +197,23 @@ export const ShareholderPortal: React.FC = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {assets.map((a, idx) => (
-                  <TableRow key={idx} className="border-slate-800 hover:bg-slate-800/40">
-                    <TableCell className="font-bold text-white text-xs">{a.name}</TableCell>
-                    <TableCell className="text-xs text-slate-400">{a.loc}</TableCell>
-                    <TableCell className="text-xs font-mono">{a.keys} Keys</TableCell>
-                    <TableCell className="text-xs font-mono font-bold text-amber-400">{a.val}</TableCell>
-                    <TableCell className="text-xs text-slate-400">{a.own}</TableCell>
+                {assets.length === 0 ? (
+                  <TableRow className="border-slate-800">
+                    <TableCell colSpan={5} className="text-center py-8 text-xs text-slate-400">
+                      No appraised hotel assets reported.
+                    </TableCell>
                   </TableRow>
-                ))}
+                ) : (
+                  assets.map((a, idx) => (
+                    <TableRow key={idx} className="border-slate-800 hover:bg-slate-800/40">
+                      <TableCell className="font-bold text-white text-xs">{a.name}</TableCell>
+                      <TableCell className="text-xs text-slate-400">{a.loc}</TableCell>
+                      <TableCell className="text-xs font-mono">{a.keys} Keys</TableCell>
+                      <TableCell className="text-xs font-mono font-bold text-amber-400">{a.val}</TableCell>
+                      <TableCell className="text-xs text-slate-400">{a.own}</TableCell>
+                    </TableRow>
+                  ))
+                )}
               </TableBody>
             </Table>
           </div>
@@ -238,27 +237,35 @@ export const ShareholderPortal: React.FC = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {dividends.map((d) => (
-                <TableRow key={d.id} className="border-slate-800 hover:bg-slate-800/40">
-                  <TableCell className="font-bold text-xs text-white">{d.quarter}</TableCell>
-                  <TableCell className="font-mono text-xs">{d.perShare}</TableCell>
-                  <TableCell className="font-mono font-bold text-xs text-emerald-400">{d.totalPaid}</TableCell>
-                  <TableCell className="font-mono text-xs text-slate-400">{d.ref}</TableCell>
-                  <TableCell className="text-xs text-slate-400 font-mono">{d.paidDate}</TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-xs text-amber-400 hover:text-amber-300 hover:bg-slate-800"
-                      onClick={() => handleDownloadVoucher(d.id)}
-                      isLoading={downloadingId === d.id}
-                    >
-                      <Download className="h-3.5 w-3.5 mr-1" />
-                      Tax Voucher
-                    </Button>
+              {dividends.length === 0 ? (
+                <TableRow className="border-slate-800">
+                  <TableCell colSpan={6} className="text-center py-8 text-xs text-slate-400">
+                    No dividend disbursements recorded.
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : (
+                dividends.map((d) => (
+                  <TableRow key={d.id} className="border-slate-800 hover:bg-slate-800/40">
+                    <TableCell className="font-bold text-xs text-white">{d.quarter}</TableCell>
+                    <TableCell className="font-mono text-xs">{d.perShare}</TableCell>
+                    <TableCell className="font-mono font-bold text-xs text-emerald-400">{d.totalPaid}</TableCell>
+                    <TableCell className="font-mono text-xs text-slate-400">{d.ref}</TableCell>
+                    <TableCell className="text-xs text-slate-400 font-mono">{d.paidDate}</TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-xs text-amber-400 hover:text-amber-300 hover:bg-slate-800"
+                        onClick={() => handleDownloadVoucher(d.id)}
+                        isLoading={downloadingId === d.id}
+                      >
+                        <Download className="h-3.5 w-3.5 mr-1" />
+                        Tax Voucher
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </div>
@@ -266,30 +273,36 @@ export const ShareholderPortal: React.FC = () => {
 
       {activeTab === 'financials' && (
         <div className="space-y-4">
-          {filings.map((rep) => (
-            <div
-              key={rep.id}
-              className="flex items-center justify-between p-4 rounded-xl border border-slate-800 bg-slate-900 hover:border-slate-700 transition-colors"
-            >
-              <div className="flex items-center gap-3">
-                <FileCheck2 className="h-5 w-5 text-amber-400" />
-                <div>
-                  <h4 className="font-bold text-sm text-white">{rep.period}</h4>
-                  <p className="text-xs text-slate-400">Certified Published: {rep.date} • {rep.size}</p>
-                </div>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="border-slate-700 text-slate-200 hover:bg-slate-800"
-                onClick={() => handleDownloadFiling(rep)}
-                isLoading={downloadingId === rep.id}
-              >
-                <Download className="h-3.5 w-3.5 mr-1.5" />
-                Download Certified Copy
-              </Button>
+          {filings.length === 0 ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-900 p-8 text-center text-xs text-slate-400">
+              No certified financial filings published.
             </div>
-          ))}
+          ) : (
+            filings.map((rep) => (
+              <div
+                key={rep.id}
+                className="flex items-center justify-between p-4 rounded-xl border border-slate-800 bg-slate-900 hover:border-slate-700 transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <FileCheck2 className="h-5 w-5 text-amber-400" />
+                  <div>
+                    <h4 className="font-bold text-sm text-white">{rep.period}</h4>
+                    <p className="text-xs text-slate-400">Certified Published: {rep.date} • {rep.size}</p>
+                  </div>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-slate-700 text-slate-200 hover:bg-slate-800"
+                  onClick={() => handleDownloadFiling(rep)}
+                  isLoading={downloadingId === rep.id}
+                >
+                  <Download className="h-3.5 w-3.5 mr-1.5" />
+                  Download Certified Copy
+                </Button>
+              </div>
+            ))
+          )}
         </div>
       )}
     </div>

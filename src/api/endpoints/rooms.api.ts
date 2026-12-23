@@ -45,12 +45,19 @@ export const roomsApi = {
     floorNumber?: number
     currentRate?: number
     status?: string
+    propertyId?: string
   }): Promise<Room> => {
-    const response = await apiClient.post<Room>('/rooms/', {
+    const body: Record<string, unknown> = {
       room_number: payload.roomNumber,
-      room_type: payload.roomTypeId,
       status: (payload.status || 'AVAILABLE').toUpperCase(),
-    })
+    }
+    if (payload.roomTypeId?.trim()) {
+      body.room_type = payload.roomTypeId.trim()
+    }
+    if (payload.propertyId?.trim()) {
+      body.property = payload.propertyId.trim()
+    }
+    const response = await apiClient.post<Room>('/rooms/', body)
     const r = response.data
     return {
       ...r,
@@ -93,15 +100,22 @@ export const roomsApi = {
     description?: string
     propertyId?: string
   }): Promise<RoomType> => {
-    const response = await apiClient.post<any>('/rooms/types/', {
+    const maxOcc = payload.maxOccupancy ?? 4
+    const baseOcc = Math.min(payload.baseOccupancy ?? 2, maxOcc)
+    const body: Record<string, unknown> = {
       name: payload.name,
-      code: payload.code,
       base_price: payload.basePrice,
-      max_occupancy: payload.maxOccupancy || 4,
-      base_occupancy: payload.baseOccupancy || 2,
+      max_occupancy: maxOcc,
+      base_occupancy: baseOcc,
       description: payload.description || '',
-      property: payload.propertyId,
-    })
+    }
+    if (payload.code?.trim()) {
+      body.code = payload.code.trim()
+    }
+    if (payload.propertyId?.trim()) {
+      body.property = payload.propertyId.trim()
+    }
+    const response = await apiClient.post<any>('/rooms/types/', body)
     const rt = response.data
     return {
       id: rt.id,
@@ -194,6 +208,32 @@ export const roomsApi = {
       targetRoomId,
       reason,
     })
+    return response.data
+  },
+
+  // Rate plans CRUD
+  getRatePlans: async (): Promise<any[]> => {
+    const response = await apiClient.get<any>('/rooms/rate-plans/')
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
+  },
+
+  createRatePlan: async (payload: { name: string; code: string; description?: string; cancellation_policy?: string }): Promise<any> => {
+    const response = await apiClient.post<any>('/rooms/rate-plans/', payload)
+    return response.data
+  },
+
+  deleteRatePlan: async (id: string): Promise<void> => {
+    await apiClient.delete(`/rooms/rate-plans/${id}/`)
+  },
+
+  // Room seasonal / category rates
+  getRoomRates: async (): Promise<any[]> => {
+    const response = await apiClient.get<any>('/rooms/rates/')
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
+  },
+
+  createRoomRate: async (payload: { room_type: string; rate_plan: string; amount: number; effective_from?: string; effective_to?: string }): Promise<any> => {
+    const response = await apiClient.post<any>('/rooms/rates/', payload)
     return response.data
   },
 }

@@ -15,10 +15,7 @@ import {
   User,
   CheckSquare,
   Search,
-  PackageSearch,
-  CheckCircle2,
   ShieldCheck,
-  Clock,
 } from 'lucide-react'
 
 // Helper to calculate exact status-matched box shadow and borders (same design as Room Availability Matrix)
@@ -72,8 +69,8 @@ const getHousekeepingCardStyles = (status: HousekeepingStatus | string) => {
 
 export const HousekeepingHub: React.FC = () => {
   const tenantContext = useContext(TenantContext)
-  const activeProperty = tenantContext?.activeProperty || { id: 'prop-001', name: 'Grand Horizon Resort & Spa' }
-  const { success, error: toastError, info } = useToast()
+  const activeProperty = tenantContext?.activeProperty || { id: '', name: '' }
+  const { success, error: toastError } = useToast()
 
   // Main board state
   const [tasks, setTasks] = useState<HousekeepingTask[]>([])
@@ -86,13 +83,13 @@ export const HousekeepingHub: React.FC = () => {
   const [isDetailOpen, setIsDetailOpen] = useState(false)
   const [isChecklistOpen, setIsChecklistOpen] = useState(false)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
-  const [isLoading, setIsLoading] = useState(true)
+  const [, setIsLoading] = useState(true)
 
   // New task form fields
   const [newRoomNumber, setNewRoomNumber] = useState('')
   const [newFloorNumber, setNewFloorNumber] = useState(1)
-  const [newRoomType, setNewRoomType] = useState('Superior King Room')
-  const [newAttendant, setNewAttendant] = useState('Maria Santos')
+  const [newRoomType, setNewRoomType] = useState('')
+  const [newAttendant, setNewAttendant] = useState('')
   const [newTaskType, setNewTaskType] = useState('turnover')
   const [newPriority, setNewPriority] = useState<HousekeepingTask['priority']>('medium')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -101,24 +98,14 @@ export const HousekeepingHub: React.FC = () => {
   const [isRegisterFoundOpen, setIsRegisterFoundOpen] = useState(false)
   const [foundItemDesc, setFoundItemDesc] = useState('')
   const [foundItemCategory, setFoundItemCategory] = useState('Personal Valuables')
-  const [foundItemLocation, setFoundItemLocation] = useState('Room 501')
-  const [foundItemBy, setFoundItemBy] = useState('Maria Santos')
+  const [foundItemLocation, setFoundItemLocation] = useState('')
+  const [foundItemBy, setFoundItemBy] = useState('')
   const [isRegisteringFound, setIsRegisteringFound] = useState(false)
 
   const [itemToClaim, setItemToClaim] = useState<LostAndFoundItem | null>(null)
   const [claimantName, setClaimantName] = useState('')
-  const [claimVerifiedBy, setClaimVerifiedBy] = useState('Concierge Desk')
+  const [claimVerifiedBy, setClaimVerifiedBy] = useState('')
   const [isClaiming, setIsClaiming] = useState(false)
-
-  const DEFAULT_CHECKLIST = [
-    { id: 'c1', task: 'Replace bed linen with 400TC sheets', completed: true },
-    { id: 'c2', task: 'Sanitize marble surfaces', completed: true },
-    { id: 'c3', task: 'Strip bed linens & replace with fresh 400TC Egyptian cotton', completed: true },
-    { id: 'c4', task: 'Disinfect bathroom vanities, shower enclosure & restock Hermès amenities', completed: true },
-    { id: 'c5', task: 'Vacuum hardwood floors & wool carpets with HEPA filtration', completed: false },
-    { id: 'c6', task: 'Restock complimentary crystal water carafes & Nespresso pods', completed: false },
-    { id: 'c7', task: 'Inspect mini-bar seal, climate thermostat, and master room tablet', completed: false },
-  ]
 
   // Map arbitrary backend status strings to valid HousekeepingStatus
   const normalizeStatus = (statusStr?: string): HousekeepingStatus => {
@@ -157,27 +144,27 @@ export const HousekeepingHub: React.FC = () => {
           : ((rawTasks as unknown as { results?: HousekeepingTask[] })?.results || [])
 
         const normalizedTasks: HousekeepingTask[] = (taskList || []).filter(Boolean).map((t) => {
-          const rawChecklist = Array.isArray(t.checklist) && t.checklist.length > 0 ? t.checklist : DEFAULT_CHECKLIST
-          const roomNum = t.roomNumber || '101'
+          const rawChecklist = Array.isArray(t.checklist) ? t.checklist : []
+          const roomNum = t.roomNumber || ''
           const floorNum = parseFloorNumber(roomNum, (t as any).floorNumber)
 
           return {
             ...t,
             id: t.id || `hk-${Math.random().toString(36).substring(2, 7)}`,
-            propertyId: t.propertyId || 'prop-001',
+            propertyId: t.propertyId || activeProperty.id || '',
             roomId: t.roomId || `room-${roomNum}`,
             roomNumber: roomNum,
             floorNumber: floorNum,
-            roomTypeName: t.roomTypeName || `Floor ${floorNum} Deluxe Room`,
+            roomTypeName: t.roomTypeName || '',
             assignedAttendantName:
-              t.assignedAttendantName || (t as any).assignedTo || 'Staff Member',
-            assignedTo: t.assignedAttendantName || (t as any).assignedTo || 'Staff Member',
+              t.assignedAttendantName || (t as any).assignedTo || 'Unassigned',
+            assignedTo: t.assignedAttendantName || (t as any).assignedTo || 'Unassigned',
             priority: (['low', 'medium', 'high', 'urgent'].includes(t.priority) ? t.priority : 'medium') as HousekeepingTask['priority'],
             status: normalizeStatus(t.status),
-            scheduledTime: t.scheduledTime || '10:00 AM',
+            scheduledTime: t.scheduledTime || '',
             checklist: rawChecklist.map((c, idx) => ({
               id: c?.id || `c-${idx + 1}`,
-              task: c?.task || 'Standard room turnover protocol',
+              task: c?.task || '',
               completed: Boolean(c?.completed),
             })),
           }
@@ -193,7 +180,7 @@ export const HousekeepingHub: React.FC = () => {
           return {
             ...item,
             id: item.id || `lf-${Math.random().toString(36).substring(2, 7)}`,
-            propertyId: item.propertyId || 'prop-001',
+            propertyId: item.propertyId || activeProperty.id || '',
             itemDescription: item.itemDescription || (itemRecord.item_description as string) || 'Unspecified Item',
             category: (item.category || 'Other') as LostAndFoundItem['category'],
             foundLocation: item.foundLocation || (itemRecord.locationFound as string) || 'Hotel Grounds',
@@ -205,11 +192,17 @@ export const HousekeepingHub: React.FC = () => {
         setLostAndFound(normalizedItems)
       })
       .finally(() => setIsLoading(false))
-  }, [])
+  }, [activeProperty.id])
 
   useEffect(() => {
-    loadData()
-  }, [loadData, activeProperty.id])
+    let active = true
+    void Promise.resolve().then(() => {
+      if (active) loadData()
+    })
+    return () => {
+      active = false
+    }
+  }, [loadData])
 
   // Advance task state machine
   const handleAdvanceState = async (taskId: string) => {
@@ -306,7 +299,7 @@ export const HousekeepingHub: React.FC = () => {
         priority: newPriority,
         status: 'dirty',
         scheduledTime: 'Now',
-        checklist: DEFAULT_CHECKLIST,
+        checklist: Array.isArray((created as any).checklist) ? (created as any).checklist : [],
       }
 
       setTasks((prev) => [newTaskObj, ...prev])
@@ -338,20 +331,8 @@ export const HousekeepingHub: React.FC = () => {
       setIsRegisterFoundOpen(false)
       setFoundItemDesc('')
     } catch (err) {
-      console.warn('Register found item fallback:', err)
-      const newItem: LostAndFoundItem = {
-        id: `lf-${Date.now()}`,
-        propertyId: 'prop-001',
-        itemDescription: foundItemDesc,
-        category: foundItemCategory as LostAndFoundItem['category'],
-        foundLocation: foundItemLocation,
-        foundBy: foundItemBy,
-        foundDate: new Date().toISOString().split('T')[0],
-        status: 'stored',
-      }
-      setLostAndFound((prev) => [newItem, ...prev])
-      success('Item Logged in Vault', `"${foundItemDesc}" deposited in secure custody vault.`)
-      setIsRegisterFoundOpen(false)
+      console.warn('Register found item error:', err)
+      toastError('Vault Registration Failed', 'Could not register found item on backend.')
     } finally {
       setIsRegisteringFound(false)
     }
@@ -371,10 +352,8 @@ export const HousekeepingHub: React.FC = () => {
       setItemToClaim(null)
       setClaimantName('')
     } catch (err) {
-      setLostAndFound((prev) => prev.filter((i) => i.id !== itemToClaim.id))
-      success('Custody Released', `"${itemToClaim.itemDescription}" released to verified owner ${claimantName}.`)
-      setItemToClaim(null)
-      setClaimantName('')
+      console.warn('Claim found item error:', err)
+      toastError('Custody Release Failed', 'Could not release custody on backend.')
     } finally {
       setIsClaiming(false)
     }
@@ -917,30 +896,24 @@ export const HousekeepingHub: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-foreground mb-1.5">Room Category</label>
-              <select
+              <input
+                type="text"
+                placeholder="e.g. Standard Room"
                 value={newRoomType}
                 onChange={(e) => setNewRoomType(e.target.value)}
                 className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <option value="Superior King Room">Superior King Room</option>
-                <option value="Ocean View Executive">Ocean View Executive</option>
-                <option value="Presidential Suite">Presidential Suite</option>
-                <option value="Garden Bungalow">Garden Bungalow</option>
-              </select>
+              />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-foreground mb-1.5">Assigned Attendant</label>
-              <select
+              <input
+                type="text"
+                placeholder="Attendant name"
                 value={newAttendant}
                 onChange={(e) => setNewAttendant(e.target.value)}
                 className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <option value="Maria Santos">Maria Santos</option>
-                <option value="Carlos Ruiz">Carlos Ruiz</option>
-                <option value="Amina Diallo">Amina Diallo</option>
-                <option value="Liam O'Connor">Liam O'Connor</option>
-              </select>
+              />
             </div>
 
             <div>
@@ -1079,7 +1052,7 @@ export const HousekeepingHub: React.FC = () => {
               <input
                 type="text"
                 required
-                placeholder="e.g. Lord Sterling Crawford"
+                placeholder="e.g. Guest full name"
                 value={claimantName}
                 onChange={(e) => setClaimantName(e.target.value)}
                 className="w-full rounded-lg border border-border bg-background p-2 text-xs text-foreground focus:ring-2 focus:ring-primary focus:outline-none"

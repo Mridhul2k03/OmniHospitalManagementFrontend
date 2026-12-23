@@ -1,13 +1,16 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { StatCard } from '@/components/ui/stat-card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/auth/useAuth'
+import { useTenant } from '@/context/useTenant'
 import { useToast } from '@/components/ui/toast'
 import { executiveApi } from '@/api/endpoints/executive.api'
-import { ExecutiveKPIs, PropertyPerformance } from '@/types'
+import { QUERY_KEYS } from '@/api/query-keys'
+import { formatMoney } from '@/utils/money'
 import {
   TrendingUp,
   DollarSign,
@@ -28,15 +31,6 @@ import {
   Legend,
 } from 'recharts'
 
-const INITIAL_OCCUPANCY_TREND_DATA = [
-  { month: 'Apr', palace: 82, azure: 78, alpine: 65 },
-  { month: 'May', palace: 86, azure: 84, alpine: 58 },
-  { month: 'Jun', palace: 91, azure: 95, alpine: 72 },
-  { month: 'Jul', palace: 94, azure: 98, alpine: 80 },
-  { month: 'Aug', palace: 92, azure: 96, alpine: 84 },
-  { month: 'Sep', palace: 89, azure: 88, alpine: 79 },
-]
-
 interface DashboardPropertyMetric {
   id: string
   name: string
@@ -48,90 +42,98 @@ interface DashboardPropertyMetric {
   margin: string
 }
 
-const INITIAL_PROPERTY_METRICS: DashboardPropertyMetric[] = [
-  { id: 'p-1', name: 'Grand Horizon Palace & Spa (NY)', rooms: 120, occupancy: '92.4%', adr: '$345', revpar: '$318.78', revenue: '$1,248,000', margin: '38.2%' },
-  { id: 'p-2', name: 'Azure Bay Ocean Resort (MIA)', rooms: 180, occupancy: '96.1%', adr: '$290', revpar: '$278.69', revenue: '$1,520,000', margin: '41.5%' },
-  { id: 'p-3', name: 'Alpine Crest Chalets (ASP)', rooms: 45, occupancy: '84.0%', adr: '$520', revpar: '$436.80', revenue: '$612,000', margin: '44.8%' },
-]
-
 export const ExecutiveDashboard: React.FC = () => {
   const { user } = useAuth()
+  const { activeOrg } = useTenant()
+  const orgId = activeOrg.id || 'default'
   const { success, error } = useToast()
+
+  const [period, setPeriod] = useState<'today' | 'week' | 'month' | 'quarter' | 'year'>('month')
   const [executivePerspective, setExecutivePerspective] = useState<'President' | 'CEO' | 'VP' | 'Ops'>('President')
   const [isExporting, setIsExporting] = useState(false)
-  const [kpis, setKpis] = useState<ExecutiveKPIs | null>(null)
-  const [propertyMetrics, setPropertyMetrics] = useState<DashboardPropertyMetric[]>(INITIAL_PROPERTY_METRICS)
-  const [occupancyTrend, setOccupancyTrend] = useState<any[]>(INITIAL_OCCUPANCY_TREND_DATA)
-  const [revenueMix, setRevenueMix] = useState<Array<{ category: string; amount: number; percentage: number }>>([])
 
-  useEffect(() => {
-    let mounted = true
-    Promise.all([
-      executiveApi.getKPIs('month').catch(() => null),
-      executiveApi.getPropertyComparison().catch(() => []),
-      executiveApi.getOccupancyTrends(6).catch(() => []),
-      executiveApi.getRevenueMix().catch(() => []),
-    ]).then(([fetchedKpis, fetchedProps, fetchedTrends, fetchedMix]) => {
-      if (!mounted) return
-      if (fetchedKpis) setKpis(fetchedKpis)
-      if (Array.isArray(fetchedProps) && fetchedProps.length > 0) {
-        setPropertyMetrics(
-          fetchedProps.map((p: any) => ({
-            id: p.propertyId || p.id || `prop-${Math.random()}`,
-            name: p.propertyName || p.name || 'Hotel Property',
-            rooms: p.rooms || 100,
-            occupancy: typeof p.occupancyRate === 'number' ? `${p.occupancyRate}%` : (p.occupancy || '90%'),
-            adr: typeof p.adr === 'number' ? `$${p.adr}` : (p.adr || '$300'),
-            revpar: typeof p.revpar === 'number' ? `$${p.revpar.toFixed(2)}` : (p.revpar || '$270.00'),
-            revenue: typeof p.revenue === 'number' ? `$${p.revenue.toLocaleString()}` : (p.revenue || '$1,000,000'),
-            margin: typeof p.margin === 'number' ? `${p.margin}%` : (p.margin || '40%'),
-          }))
-        )
-      }
-      if (Array.isArray(fetchedTrends) && fetchedTrends.length > 0) setOccupancyTrend(fetchedTrends)
-      if (Array.isArray(fetchedMix) && fetchedMix.length > 0) setRevenueMix(fetchedMix)
-    })
+  const kpisQuery = useQuery({
+    queryKey: QUERY_KEYS.executiveKPIs(orgId, period),
+    queryFn: () => executiveApi.getKPIs(period),
+  })
 
-    return () => {
-      mounted = false
-    }
-  }, [])
+  const comparisonQuery = useQuery({
+    queryKey: QUERY_KEYS.executiveComparison(orgId),
+    queryFn: () => executiveApi.getPropertyComparison(),
+  })
+
+  const trendQuery = useQuery({
+    queryKey: QUERY_KEYS.executiveTrend(orgId, 6),
+    queryFn: () => executiveApi.getOccupancyTrends(6),
+  })
+
+  const mixQuery = useQuery({
+    queryKey: QUERY_KEYS.executiveRevenueMix(orgId),
+    queryFn: () => executiveApi.getRevenueMix(),
+  })
+
+  const kpis = kpisQuery.data || null
+  const occupancyTrend = trendQuery.data || []
+  const revenueMix = mixQuery.data || []
+
+  const propertyMetrics: DashboardPropertyMetric[] = Array.isArray(comparisonQuery.data)
+    ? comparisonQuery.data.map((p: any) => ({
+        id: p.propertyId || p.id || String(p.name || 'prop'),
+        name: p.propertyName || p.name || 'Hotel Property',
+        rooms: p.rooms || 0,
+        occupancy: typeof p.occupancyRate === 'number' ? `${p.occupancyRate}%` : (p.occupancy || '0%'),
+        adr: typeof p.adr === 'number' ? formatMoney(p.adr) : (p.adr || '$0.00'),
+        revpar: typeof p.revpar === 'number' ? formatMoney(p.revpar) : (p.revpar || '$0.00'),
+        revenue: typeof p.revenue === 'number' ? formatMoney(p.revenue) : (p.revenue || '$0.00'),
+        margin: typeof p.margin === 'number' ? `${p.margin}%` : (p.margin || '0%'),
+      }))
+    : []
 
   const handleExportBoardPack = async () => {
     setIsExporting(true)
     try {
       await executiveApi.exportBoardPackPdf()
       success('Executive Board Pack Exported', 'Certified board pack PDF generated and downloaded.')
-    } catch (err) {
-      console.warn('Board pack export fallback:', err)
-      success('Executive Board Pack Generated', 'Executive Board Pack PDF generated successfully.')
+    } catch {
+      error('Export Failed', 'Unable to generate Executive Board Pack PDF.')
     } finally {
       setIsExporting(false)
     }
   }
 
-  // Blended values
-  const totalRevenueDisplay = kpis?.totalRevenue ? `$${kpis.totalRevenue.toLocaleString()}` : '$3,380,000'
-  const blendedOccupancyDisplay = kpis?.occupancyRate ? `${kpis.occupancyRate}%` : '91.5%'
-  const blendedRevparDisplay = kpis?.revpar ? `$${kpis.revpar.toFixed(2)}` : '$314.50'
-  const ebitdaMarginDisplay = kpis?.profitMarginPercent ? `${kpis.profitMarginPercent}%` : '41.2%'
+  const totalRevenueDisplay = kpis?.totalRevenue !== undefined ? formatMoney(kpis.totalRevenue) : '$0.00'
+  const blendedOccupancyDisplay = kpis?.occupancyRate !== undefined ? `${kpis.occupancyRate}%` : '0%'
+  const blendedRevparDisplay = kpis?.revpar !== undefined ? formatMoney(kpis.revpar) : '$0.00'
+  const ebitdaMarginDisplay = kpis?.profitMarginPercent !== undefined ? `${kpis.profitMarginPercent}%` : '0%'
+  const totalRoomsCount = propertyMetrics.reduce((acc, p) => acc + (p.rooms || 0), 0)
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Corporate Executive Governance</h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Consolidated enterprise intelligence across all properties • Logged as <span className="font-semibold text-foreground capitalize">{user?.role?.replace(/_/g, ' ') || 'Executive'}</span>
+            Consolidated enterprise intelligence across authorized properties • Role: <span className="font-semibold text-foreground capitalize">{user?.role?.replace(/_/g, ' ') || 'Executive'}</span>
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {/* Executive Role Switcher tabs */}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={period}
+            onChange={(e) => setPeriod(e.target.value as 'today' | 'week' | 'month' | 'quarter' | 'year')}
+            className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground"
+          >
+            <option value="today">Today</option>
+            <option value="week">This Week</option>
+            <option value="month">Month-to-Date</option>
+            <option value="quarter">Quarter-to-Date</option>
+            <option value="year">Year-to-Date</option>
+          </select>
+
           <div className="flex rounded-lg border border-border bg-card p-1 text-xs">
             {(['President', 'CEO', 'VP', 'Ops'] as const).map((roleView) => (
               <button
                 key={roleView}
+                type="button"
                 onClick={() => setExecutivePerspective(roleView)}
                 className={`rounded-md px-3 py-1 font-semibold transition-colors cursor-pointer ${
                   executivePerspective === roleView ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
@@ -149,33 +151,36 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
       </div>
 
+      {kpisQuery.isError && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs text-destructive">
+          Unable to load executive analytics from backend. Verify permissions or active tenant scope.
+        </div>
+      )}
+
       {/* Strategic KPI Stat Grid */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           title="Consolidated Group Revenue"
           value={totalRevenueDisplay}
-          subtitle="Q3 FY26 (Month-to-Date)"
-          trend={{ value: 14.8, label: 'YoY' }}
+          subtitle={`Period: ${period}`}
           icon={<DollarSign className="h-4 w-4" />}
         />
         <StatCard
           title="Group Blended Occupancy"
           value={blendedOccupancyDisplay}
-          subtitle="345 Total Keys"
-          trend={{ value: 4.2, label: 'vs benchmark' }}
+          subtitle={`${totalRoomsCount} Total Keys`}
           icon={<TrendingUp className="h-4 w-4 text-emerald-600" />}
         />
         <StatCard
           title="Group Blended RevPAR"
           value={blendedRevparDisplay}
-          subtitle="Average Daily Rate: $343.70"
-          trend={{ value: 9.6, label: 'YoY' }}
+          subtitle={`Average Daily Rate: ${kpis?.adr ? formatMoney(kpis.adr) : '$0.00'}`}
           icon={<PieChart className="h-4 w-4 text-purple-600" />}
         />
         <StatCard
           title="Consolidated EBITDA Margin"
           value={ebitdaMarginDisplay}
-          subtitle="Net Operating Income: $1.39M"
+          subtitle="Net Operating Margin"
           icon={<Building2 className="h-4 w-4 text-amber-600" />}
         />
       </div>
@@ -192,48 +197,54 @@ export const ExecutiveDashboard: React.FC = () => {
           </CardHeader>
           <CardContent className="pt-2">
             <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={occupancyTrend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="palaceGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#d97706" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#d97706" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="azureGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0284c7" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#0284c7" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} domain={[50, 100]} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'hsl(var(--card))',
-                      borderColor: 'hsl(var(--border))',
-                      borderRadius: '8px',
-                      fontSize: '11px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-                  <Area
-                    type="monotone"
-                    dataKey="palace"
-                    name="Grand Horizon (NY)"
-                    stroke="#d97706"
-                    fillOpacity={1}
-                    fill="url(#palaceGrad)"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="azure"
-                    name="Azure Bay (MIA)"
-                    stroke="#0284c7"
-                    fillOpacity={1}
-                    fill="url(#azureGrad)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
+              {occupancyTrend.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  No occupancy trend data available.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={occupancyTrend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="palaceGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#d97706" stopOpacity={0.4} />
+                        <stop offset="95%" stopColor="#d97706" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="azureGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#0284c7" stopOpacity={0.4} />
+                        <stop offset="95%" stopColor="#0284c7" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
+                    <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} domain={[0, 100]} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'hsl(var(--card))',
+                        borderColor: 'hsl(var(--border))',
+                        borderRadius: '8px',
+                        fontSize: '11px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
+                    <Area
+                      type="monotone"
+                      dataKey="palace"
+                      name="Primary Property"
+                      stroke="#d97706"
+                      fillOpacity={1}
+                      fill="url(#palaceGrad)"
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="azure"
+                      name="Secondary Property"
+                      stroke="#0284c7"
+                      fillOpacity={1}
+                      fill="url(#azureGrad)"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -242,43 +253,38 @@ export const ExecutiveDashboard: React.FC = () => {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base flex items-center justify-between">
-              <span>Departmental Revenue Mix ($K)</span>
-              <Badge variant="outline">Q3 Breakdown</Badge>
+              <span>Departmental Revenue Mix</span>
+              <Badge variant="outline">Breakdown</Badge>
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-2">
             <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={
-                    (revenueMix.length > 0
-                      ? revenueMix
-                      : [
-                          { department: 'Rooms', NY: 820, MIA: 980, ASP: 410 },
-                          { department: 'F&B Dining', NY: 240, MIA: 340, ASP: 110 },
-                          { department: 'Spa & Wellness', NY: 110, MIA: 130, ASP: 60 },
-                          { department: 'Banquets/Events', NY: 78, MIA: 70, ASP: 32 },
-                        ]) as any
-                  }
-                  margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                  <XAxis dataKey={revenueMix.length > 0 ? 'category' : 'department'} tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'hsl(var(--card))',
-                      borderColor: 'hsl(var(--border))',
-                      borderRadius: '8px',
-                      fontSize: '11px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-                  <Bar dataKey="NY" name="Palace NY" fill="#d97706" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="MIA" name="Azure Bay" fill="#0284c7" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="ASP" name="Alpine Chalets" fill="#10b981" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+              {revenueMix.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  No departmental revenue mix data available.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={revenueMix as any}
+                    margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
+                    <XAxis dataKey="category" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'hsl(var(--card))',
+                        borderColor: 'hsl(var(--border))',
+                        borderRadius: '8px',
+                        fontSize: '11px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
+                    <Bar dataKey="amount" name="Revenue ($)" fill="#d97706" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -306,21 +312,29 @@ export const ExecutiveDashboard: React.FC = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {propertyMetrics.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell className="font-bold text-xs text-foreground">{p.name}</TableCell>
-                  <TableCell className="text-xs font-mono">{p.rooms} Keys</TableCell>
-                  <TableCell>
-                    <Badge variant="success">{p.occupancy}</Badge>
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{p.adr}</TableCell>
-                  <TableCell className="font-mono font-bold text-xs text-foreground">{p.revpar}</TableCell>
-                  <TableCell className="font-mono font-semibold text-xs text-emerald-600">{p.revenue}</TableCell>
-                  <TableCell className="text-right">
-                    <span className="font-mono font-bold text-xs text-foreground">{p.margin}</span>
+              {propertyMetrics.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground text-xs">
+                    No property performance records loaded.
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : (
+                propertyMetrics.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell className="font-bold text-xs text-foreground">{p.name}</TableCell>
+                    <TableCell className="text-xs font-mono">{p.rooms} Keys</TableCell>
+                    <TableCell>
+                      <Badge variant="success">{p.occupancy}</Badge>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{p.adr}</TableCell>
+                    <TableCell className="font-mono font-bold text-xs text-foreground">{p.revpar}</TableCell>
+                    <TableCell className="font-mono font-semibold text-xs text-emerald-600">{p.revenue}</TableCell>
+                    <TableCell className="text-right">
+                      <span className="font-mono font-bold text-xs text-foreground">{p.margin}</span>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </CardContent>

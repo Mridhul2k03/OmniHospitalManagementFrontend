@@ -7,10 +7,12 @@ import { Modal } from '@/components/ui/modal'
 import { useToast } from '@/components/ui/toast'
 import { MaintenanceTicket, MaintenanceStatus } from '@/types'
 import { maintenanceApi } from '@/api/endpoints/maintenance.api'
+import { useTenant } from '@/context/useTenant'
 import { Clock, Plus } from 'lucide-react'
 
 export const MaintenanceHub: React.FC = () => {
-  const { success } = useToast()
+  const { activeProperty } = useTenant()
+  const { success, error } = useToast()
   const [tickets, setTickets] = useState<MaintenanceTicket[]>([])
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -27,7 +29,7 @@ export const MaintenanceHub: React.FC = () => {
           const normalized = data.map((t: any) => ({
             id: t.id,
             code: t.code || `MNT-${String(t.id).replace(/\D/g, '') || Math.floor(100 + Math.random() * 900)}`,
-            propertyId: t.propertyId || t.property || 'prop-001',
+            propertyId: t.propertyId || t.property || activeProperty.id || '',
             category: t.category || 'HVAC / AC',
             location: t.location || t.area || (t.roomNumber ? `Room ${t.roomNumber}` : 'Main Facility'),
             title: t.title || 'General Maintenance',
@@ -35,7 +37,7 @@ export const MaintenanceHub: React.FC = () => {
             priority: (t.priority === 'critical' ? 'urgent' : t.priority || 'medium') as any,
             status: (t.status === 'open' ? 'reported' : t.status === 'completed' ? 'resolved' : t.status || 'reported') as MaintenanceStatus,
             reportedBy: t.reportedBy || 'Engineering Dispatch',
-            assignedTechnician: t.assignedTechnician || 'Vikram Patel',
+            assignedTechnician: t.assignedTechnician || 'Unassigned',
             createdAt: t.createdAt ? t.createdAt.slice(0, 16).replace('T', ' ') : new Date().toISOString().slice(0, 16).replace('T', ' '),
             slaHours: t.slaHours || (t.priority === 'critical' || t.priority === 'urgent' ? 4 : 12),
             isOverdue: false,
@@ -47,7 +49,7 @@ export const MaintenanceHub: React.FC = () => {
       .catch((err) => {
         console.warn('Backend maintenance tickets unreachable:', err)
       })
-  }, [])
+  }, [activeProperty.id])
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -59,7 +61,7 @@ export const MaintenanceHub: React.FC = () => {
     }
     const apiCategory = catMap[newCategory] || 'general'
     const payload = {
-      propertyId: 'prop-001',
+      propertyId: activeProperty.id || '',
       area: newLocation,
       location: newLocation,
       title: newTitle,
@@ -95,19 +97,12 @@ export const MaintenanceHub: React.FC = () => {
       }
       setTickets((prev) => [createdTkt, ...prev])
       success('Work Order Logged & Dispatched', `Ticket ${createdTkt.code} recorded in backend.`)
+      setIsNewTicketOpen(false)
+      setNewTitle('')
+      setNewLocation('')
     } catch {
-      const fallback: MaintenanceTicket = {
-        id: `m-${Date.now()}`,
-        ...payload,
-        category: newCategory,
-      } as MaintenanceTicket
-      setTickets((prev) => [fallback, ...prev])
-      success('Work Order Logged', `Ticket ${fallback.code} dispatched to Engineering Team.`)
+      error('Ticket Creation Failed', 'Could not create maintenance work order on backend.')
     }
-
-    setIsNewTicketOpen(false)
-    setNewTitle('')
-    setNewLocation('')
   }
 
   const handleAdvanceStatus = async (ticketId: string) => {

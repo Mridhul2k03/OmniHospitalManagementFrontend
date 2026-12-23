@@ -26,6 +26,12 @@ export const dynamicPricingApi = {
     return list
   },
 
+  // Effective calculated rates per room type
+  getEffectiveRates: async (): Promise<PricingRule[]> => {
+    const response = await apiClient.get<any>('/pricing/effective-rates/')
+    return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
+  },
+
   // Real-time demand bands & surge recommendations
   getDemandBands: async (): Promise<DemandBandResponse> => {
     const response = await apiClient.get<DemandBandResponse>('/pricing/demand-bands/')

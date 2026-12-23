@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 
 interface Props {
   children: ReactNode
+  compact?: boolean
 }
 
 interface State {
@@ -34,7 +35,11 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen w-full flex-col items-center justify-center bg-background p-6 text-center">
+        <div
+          className={`flex w-full flex-col items-center justify-center bg-background p-6 text-center ${
+            this.props.compact ? 'min-h-[60vh] rounded-xl border border-border' : 'min-h-screen'
+          }`}
+        >
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-destructive/10 text-destructive mb-4 shadow-inner">
             <AlertOctagon className="h-8 w-8" />
           </div>
@@ -57,10 +62,10 @@ export class ErrorBoundary extends Component<Props, State> {
             <Button
               variant="outline"
               onClick={() => {
-                window.location.href = '/app/frontdesk'
+                window.location.href = '/app/dashboard'
               }}
             >
-              Return to Front Desk
+              Return to Dashboard
             </Button>
           </div>
         </div>

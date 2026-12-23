@@ -43,15 +43,20 @@ export const loyaltyApi = {
     return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
   },
 
+  createMember: async (payload: { name: string; email: string; tier?: 'silver' | 'gold' | 'platinum'; points?: number; phone?: string }): Promise<LoyaltyMember> => {
+    const response = await apiClient.post<LoyaltyMember>('/loyalty/members/', payload)
+    return response.data
+  },
+
   // Verified guest reviews & sentiment
   getGuestReviews: async (): Promise<GuestReview[]> => {
     const response = await apiClient.get<any>('/loyalty/reviews/')
     return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.results || [])
   },
 
-  // Respond to guest review
+  // Respond to guest review (matches backend LoyaltyViewSet detail=True url_path="respond")
   respondToReview: async (reviewId: string, responseText: string): Promise<any> => {
-    const response = await apiClient.post<any>(`/loyalty/reviews/${reviewId}/respond/`, { responseText })
+    const response = await apiClient.post<any>(`/loyalty/${reviewId}/respond/`, { responseText })
     return response.data
   },
 

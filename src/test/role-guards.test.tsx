@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { RequireRole } from '@/auth/guards/RequireRole'
-import { AdminRoute } from '@/auth/guards/AdminRoute'
+import { RequirePermission } from '@/auth/guards/RequirePermission'
 import { AuthContext } from '@/auth/AuthContext'
+import { evaluatePermission } from '@/constants/permissions'
 import { AuthenticatedUser } from '@/types'
 
 const createMockUser = (role: AuthenticatedUser['role']): AuthenticatedUser => ({
@@ -28,11 +29,11 @@ describe('Role-Based Route Guards', () => {
           tokens: { access: 'mock-access', refresh: 'mock-refresh' },
           isAuthenticated: true,
           isLoading: false,
-          login: async () => {},
+          login: async () => user,
           logout: () => {},
           switchRole: () => {},
           hasRole: (roles) => roles.includes(userRole),
-          hasPermission: () => true,
+          hasPermission: (perm) => evaluatePermission(user, perm),
         }}
       >
         <MemoryRouter initialEntries={['/app/frontdesk']}>
@@ -62,46 +63,121 @@ describe('Role-Based Route Guards', () => {
     expect(screen.queryByText('Protected Front Desk Hub Content')).not.toBeInTheDocument()
     expect(screen.getByText('Access Denied Page')).toBeInTheDocument()
   })
-})
-
-describe('SuperAdmin AdminRoute Guard (Blueprint Recipe E)', () => {
-  const renderAdminRoute = (user: AuthenticatedUser | null) => {
-    return render(
+  it('permits org_admin to access organization administration screens', () => {
+    const orgAdmin = createMockUser('org_admin')
+    render(
       <AuthContext.Provider
         value={{
-          user,
-          tokens: user ? { access: 'mock-access', refresh: 'mock-refresh' } : null,
-          isAuthenticated: Boolean(user),
+          user: orgAdmin,
+          tokens: { access: 'mock-access', refresh: 'mock-refresh' },
+          isAuthenticated: true,
           isLoading: false,
-          login: async () => {},
+          login: async () => orgAdmin,
           logout: () => {},
           switchRole: () => {},
-          hasRole: (roles) => Boolean(user && roles.includes(user.role)),
-          hasPermission: () => true,
+          hasRole: (roles) => (Array.isArray(roles) ? roles : [roles]).includes('org_admin'),
+          hasPermission: (perm) => evaluatePermission(orgAdmin, perm),
         }}
       >
-        <MemoryRouter initialEntries={['/admin']}>
+        <MemoryRouter initialEntries={['/app/settings']}>
           <Routes>
-            <Route path="/admin" element={<AdminRoute />}>
-              <Route index element={<div>Platform SuperAdmin Console Content</div>} />
-            </Route>
-            <Route path="/auth/admin-login" element={<div>Admin Login Screen</div>} />
+            <Route
+              path="/app/settings"
+              element={
+                <RequireRole allowedRoles={['org_admin', 'property_manager']}>
+                  <div>Client Organization Settings Content</div>
+                </RequireRole>
+              }
+            />
           </Routes>
         </MemoryRouter>
       </AuthContext.Provider>
     )
-  }
-
-  it('permits Platform SuperAdmin users to access the platform console', () => {
-    const superAdmin = createMockUser('super_admin')
-    renderAdminRoute(superAdmin)
-    expect(screen.getByText('Platform SuperAdmin Console Content')).toBeInTheDocument()
+    expect(screen.getByText('Client Organization Settings Content')).toBeInTheDocument()
   })
 
-  it('denies regular tenant admin from accessing platform console', () => {
-    const orgAdmin = createMockUser('org_admin')
-    renderAdminRoute(orgAdmin)
-    expect(screen.queryByText('Platform SuperAdmin Console Content')).not.toBeInTheDocument()
-    expect(screen.getByText('Access Restricted — ILA Platform SuperAdmin Only')).toBeInTheDocument()
+  it('enforces RequirePermission using centralized effective permission evaluation', () => {
+    const driverUser: AuthenticatedUser = {
+      ...createMockUser('driver'),
+      permissions: [],
+    }
+    render(
+      <AuthContext.Provider
+        value={{
+          user: driverUser,
+          tokens: { access: 'mock-access', refresh: 'mock-refresh' },
+          isAuthenticated: true,
+          isLoading: false,
+          login: async () => driverUser,
+          logout: () => {},
+          switchRole: () => {},
+          hasRole: (roles) => (Array.isArray(roles) ? roles : [roles]).includes('driver'),
+          hasPermission: (perm) => evaluatePermission(driverUser, perm),
+        }}
+      >
+        <MemoryRouter initialEntries={['/app/rooms/manage']}>
+          <Routes>
+            <Route
+              path="/app/rooms/manage"
+              element={
+                <RequirePermission permission="room:create">
+                  <div>Room Creation Panel</div>
+                </RequirePermission>
+              }
+            />
+            <Route path="/app/access-denied" element={<div>Access Denied Page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    )
+    expect(screen.getByText('Access Denied Page')).toBeInTheDocument()
+
+    const managerUser: AuthenticatedUser = {
+      ...createMockUser('property_manager'),
+      permissions: [],
+    }
+    render(
+      <AuthContext.Provider
+        value={{
+          user: managerUser,
+          tokens: { access: 'mock-access', refresh: 'mock-refresh' },
+          isAuthenticated: true,
+          isLoading: false,
+          login: async () => managerUser,
+          logout: () => {},
+          switchRole: () => {},
+          hasRole: (roles) => (Array.isArray(roles) ? roles : [roles]).includes('property_manager'),
+          hasPermission: (perm) => evaluatePermission(managerUser, perm),
+        }}
+      >
+        <MemoryRouter initialEntries={['/app/rooms/manage']}>
+          <Routes>
+            <Route
+              path="/app/rooms/manage"
+              element={
+                <RequirePermission permission="room:create">
+                  <div>Room Creation Panel</div>
+                </RequirePermission>
+              }
+            />
+            <Route path="/app/access-denied" element={<div>Access Denied Page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    )
+    expect(screen.getByText('Room Creation Panel')).toBeInTheDocument()
+  })
+
+  it('supports extended operational roles including security_staff and transport roles', () => {
+    const securityUser: AuthenticatedUser = { ...createMockUser('security_staff'), permissions: [] }
+    expect(evaluatePermission(securityUser, 'security:manage')).toBe(true)
+    expect(evaluatePermission(securityUser, 'finance:manage')).toBe(false)
+
+    const dispatcherUser: AuthenticatedUser = { ...createMockUser('transport_dispatcher'), permissions: [] }
+    expect(evaluatePermission(dispatcherUser, 'transport:manage')).toBe(true)
+    expect(evaluatePermission(dispatcherUser, 'hr:manage')).toBe(false)
+
+    const vendorUser: AuthenticatedUser = { ...createMockUser('transport_vendor'), permissions: [] }
+    expect(evaluatePermission(vendorUser, 'transport:view')).toBe(true)
   })
 })
